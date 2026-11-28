@@ -1,0 +1,18 @@
+# ~/.cloudflared/config.yml
+#
+#   cloudflared tunnel login
+#   cloudflared tunnel create cc-mcp
+#   cloudflared tunnel route dns cc-mcp cc.example.com
+#   cloudflared tunnel run cc-mcp          # or install as a service, see docs/deploy-pi.md
+#
+# cloudflared dials OUT to Cloudflare and connects to cc-mcp on loopback, so the Pi needs no open
+# inbound port. cc-mcp binds 127.0.0.1 only (the CC_MCP_HOST default); keep it that way.
+tunnel: <TUNNEL-UUID>
+credentials-file: /home/pi/.cloudflared/<TUNNEL-UUID>.json
+
+ingress:
+  - hostname: cc.example.com
+    service: http://127.0.0.1:8787
+    originRequest:
+      connectTimeout: 10s
+  - service: http_status:404
