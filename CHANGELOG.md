@@ -6,7 +6,6 @@
 - Updates: verified (npm provenance, or git tags on your origin), staged beside the running version, swapped atomically, health-checked and rolled back on failure. On by default under the service; `CC_MCP_AUTO_UPDATE=false` and `CC_MCP_PIN_VERSION` control it; `cc-mcp update` runs it by hand.
 - `cc-mcp setup`: first-run wizard covering the Claude check, public URL, first token, service and tunnel guidance. `cc-mcp doctor` now reports the service, linger, env file, auto-update and cloudflared.
 - Configuration can live in `~/.config/cc-mcp/env`, read by the service and every command.
-- Fix: a lock that was released at the wrong moment could be broken by a waiting process.
 
 ## 0.1.0 (unreleased)
 
