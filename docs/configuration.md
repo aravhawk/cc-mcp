@@ -1,6 +1,6 @@
 # Configuration
 
-cc-mcp is configured only through environment variables, so it behaves the same under systemd (`EnvironmentFile=`), Docker or a shell. An invalid value stops startup with a message naming the variable. Run `cc-mcp doctor` after changing anything.
+cc-mcp is configured only through environment variables. They can come from the shell, or from `~/.config/cc-mcp/env` (`KEY=value` lines; override the path with `CC_MCP_ENV_FILE`), which the service and every `cc-mcp` command read. Real environment variables win over the file. An invalid value stops startup with a message naming the variable. Run `cc-mcp doctor` after changing anything.
 
 ## Network
 
@@ -57,3 +57,10 @@ Runners and Claude Code get a minimal environment: `PATH`, `HOME`, `USER`, `LOGN
 | `CC_MCP_SHARED_TASKS` | `false` | Let every token see every task. |
 | `CC_MCP_OAUTH` | `false` | Enable the OAuth 2.1 endpoints. Requires `CC_MCP_PUBLIC_URL`. See [oauth.md](oauth.md). |
 | `CC_MCP_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` or `silent`. JSON lines on stderr, credentials redacted. |
+
+## Updates
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `CC_MCP_AUTO_UPDATE` | `true` | Under the service, check for a verified release at start and daily. `false` disables the background checks. See [updates.md](updates.md). |
+| `CC_MCP_PIN_VERSION` | unset | Stay on exactly this version (`1.2.3`). |

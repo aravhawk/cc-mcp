@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `cc-mcp service install|uninstall|status|logs|restart`: a systemd user unit (linger handled) or a launchd agent that restarts on failure, starts at boot and leaves detached task runners running across restarts. The server now drains in-flight requests on SIGTERM.
+- Updates: verified (npm provenance, or git tags on your origin), staged beside the running version, swapped atomically, health-checked and rolled back on failure. On by default under the service; `CC_MCP_AUTO_UPDATE=false` and `CC_MCP_PIN_VERSION` control it; `cc-mcp update` runs it by hand.
+- `cc-mcp setup`: first-run wizard covering the Claude check, public URL, first token, service and tunnel guidance. `cc-mcp doctor` now reports the service, linger, env file, auto-update and cloudflared.
+- Configuration can live in `~/.config/cc-mcp/env`, read by the service and every command.
+
 ## 0.1.0 (unreleased)
 
 First version.

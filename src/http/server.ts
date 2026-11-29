@@ -22,7 +22,7 @@ export interface AppDeps {
 export interface App {
   server: Server;
   listen(): Promise<{ host: string; port: number }>;
-  close(): Promise<void>;
+  close(drainMs?: number): Promise<void>;
 }
 
 const SECURITY_HEADERS = {
@@ -189,10 +189,15 @@ export function createApp(deps: AppDeps): App {
           resolve({ host: config.host, port: typeof addr === 'object' && addr ? addr.port : config.port });
         });
       }),
-    close: () =>
+    close: (drainMs = 10_000) =>
       new Promise((resolve) => {
-        server.close(() => resolve());
-        server.closeAllConnections();
+        // Stop accepting, let in-flight requests finish, and only then cut whatever is still open.
+        const force = setTimeout(() => server.closeAllConnections(), drainMs);
+        server.close(() => {
+          clearTimeout(force);
+          resolve();
+        });
+        server.closeIdleConnections();
       }),
   };
 }

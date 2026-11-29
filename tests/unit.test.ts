@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { LockoutTracker, SlidingWindowLimiter } from '../src/auth/ratelimit.js';
 import { ConfigError, loadConfig, modelAllowed } from '../src/config.js';
-import { compareVersions } from '../src/commands/doctor.js';
+import { compareVersions } from '../src/util/version.js';
 import { redact, registerSecret } from '../src/redact.js';
 import { buildChildEnv } from '../src/tasks/env.js';
 import { buildClaudeArgs } from '../src/tasks/claude.js';

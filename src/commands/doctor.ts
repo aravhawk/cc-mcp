@@ -1,11 +1,17 @@
 import { execFile } from 'node:child_process';
-import { access, constants, mkdir, readdir, readFile } from 'node:fs/promises';
+import { access, constants, mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import { arch, homedir, platform } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { AuthStore } from '../auth/store.js';
 import { loadConfig, type Config } from '../config.js';
+import { envFilePath } from '../envfile.js';
+import type { ServiceBackend } from '../service/backend.js';
+import { isHealthy } from '../service/health.js';
+import { systemBackend, systemExec } from '../service/system.js';
 import { buildChildEnv } from '../tasks/env.js';
+import { appPaths, detectInstall, packageRoot, readState } from '../update/install.js';
+import { compareVersions } from '../util/version.js';
 
 const MIN_CLAUDE_VERSION = '2.1.0';
 
@@ -19,16 +25,7 @@ export interface DoctorOptions {
   live?: boolean;
   env?: NodeJS.ProcessEnv;
   home?: string;
-}
-
-export function compareVersions(a: string, b: string): number {
-  const pa = a.split('.').map((n) => parseInt(n, 10) || 0);
-  const pb = b.split('.').map((n) => parseInt(n, 10) || 0);
-  for (let i = 0; i < 3; i += 1) {
-    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (diff !== 0) return diff;
-  }
-  return 0;
+  backend?: ServiceBackend;
 }
 
 function run(bin: string, args: string[], env: Record<string, string>, opts: { timeout?: number; input?: string } = {}) {
@@ -127,6 +124,19 @@ export async function runDoctor(config: Config, opts: DoctorOptions = {}): Promi
   add('allowed roots', broad.length ? 'warn' : 'ok', config.allowedRoots.length ? (broad.length ? `too broad: ${broad.join(', ')}` : config.allowedRoots.join(', ')) : 'none (research mode only)');
   if (config.repoUrlHosts.length) add('repo_url', 'warn', `enabled for ${config.repoUrlHosts.join(', ')}`);
 
+  const envFile = envFilePath(env);
+  const envStat = await stat(envFile).catch(() => undefined);
+  if (!envStat) add('env file', 'ok', `none at ${envFile} (settings come from the process environment)`);
+  else if (envStat.mode & 0o077) add('env file', 'warn', `${envFile} is readable by other users and may hold a Claude token: chmod 600 it`);
+  else add('env file', 'ok', envFile);
+
+  await checkService(config, opts.backend ?? systemBackend(), add);
+  await checkUpdates(config, add);
+  if (config.publicUrl) {
+    const cloudflared = await systemExec('cloudflared', ['--version']);
+    add('cloudflared', cloudflared.code === 0 ? 'ok' : 'warn', cloudflared.code === 0 ? cloudflared.stdout.trim().split('\n')[0]! : 'not found on this host (fine if the tunnel runs elsewhere; otherwise see docs/deploy-pi.md)');
+  }
+
   if (opts.live && claudeOk) {
     const started = Date.now();
     const live = await run(config.claudeBin, ['-p', '--output-format', 'json', '--model', config.defaultModel, '--effort', 'low', '--tools', ''], childEnv, {
@@ -137,6 +147,28 @@ export async function runDoctor(config: Config, opts: DoctorOptions = {}): Promi
     add('live prompt', passed ? 'ok' : 'fail', passed ? `replied in ${((Date.now() - started) / 1000).toFixed(1)}s` : ((live.stderr || live.stdout).trim().slice(0, 300) || `exit code ${live.code}`));
   }
   return checks;
+}
+
+type Add = (name: string, status: Check['status'], detail: string) => void;
+
+async function checkService(config: Config, backend: ServiceBackend, add: Add): Promise<void> {
+  const status = await backend.status().catch(() => undefined);
+  if (!status?.installed) return add('service', 'warn', 'not installed: run "cc-mcp service install" (or "cc-mcp setup") so it starts at boot');
+  if (!status.active) return add('service', 'fail', 'installed but not running: see "cc-mcp service logs"');
+  if (!(await isHealthy(config))) return add('service', 'fail', `running (pid ${status.pid}) but /healthz is not answering: see "cc-mcp service logs"`);
+  if (status.linger === false) return add('service', 'warn', 'running, but without linger it stops at logout and will not start at boot: sudo loginctl enable-linger $USER');
+  add('service', 'ok', `${status.manager}, running${status.pid ? `, pid ${status.pid}` : ''}, starts at boot`);
+}
+
+async function checkUpdates(config: Config, add: Add): Promise<void> {
+  if (!config.autoUpdate) return add('auto-update', 'ok', 'off (CC_MCP_AUTO_UPDATE=false)');
+  const paths = appPaths(config.home);
+  const state = await readState(paths);
+  const install = state.install ?? (await detectInstall(packageRoot(), systemExec));
+  if (install.kind === 'unknown') return add('auto-update', 'warn', 'this install is neither an npm global install nor a git checkout with an origin, so it cannot update itself');
+  const how = install.kind === 'npm' ? 'npm release with provenance check' : 'git tags on origin';
+  if (state.failed) return add('auto-update', 'warn', `${state.failed.version} failed its health check on ${state.failed.at} and was rolled back (${state.failed.reason})`);
+  add('auto-update', 'ok', config.pinVersion ? `pinned to ${config.pinVersion}` : `on, ${how}`);
 }
 
 export function formatChecks(checks: Check[]): string {
