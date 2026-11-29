@@ -1,0 +1,62 @@
+{
+  "name": "cc-mcp",
+  "version": "0.1.0",
+  "description": "Self-hosted MCP server that runs Claude Code as an async task runner for remote agents",
+  "license": "MIT",
+  "author": "Arav Jain <aravhawk>",
+  "type": "module",
+  "bin": {
+    "cc-mcp": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "docs",
+    "deploy",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "mcp",
+    "claude-code",
+    "claude",
+    "model-context-protocol",
+    "task-runner",
+    "self-hosted"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aravhawk/cc-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/aravhawk/cc-mcp/issues"
+  },
+  "homepage": "https://github.com/aravhawk/cc-mcp#readme",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.7",
+    "eslint": "^10.16.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  }
+}

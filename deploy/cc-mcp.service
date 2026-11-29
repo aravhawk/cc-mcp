@@ -1,0 +1,28 @@
+# ~/.config/systemd/user/cc-mcp.service
+#
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now cc-mcp
+#   loginctl enable-linger "$USER"      # keep it running after you log out and across reboots
+#
+# Adjust ExecStart to the output of: command -v cc-mcp
+[Unit]
+Description=cc-mcp: Claude Code task runner MCP server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/cc-mcp/env
+ExecStart=%h/.npm-global/bin/cc-mcp serve
+Restart=on-failure
+RestartSec=5
+
+# Task runners are detached on purpose so running tasks survive a restart of this service.
+# The default KillMode=control-group would kill them together with the server.
+KillMode=process
+
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target
