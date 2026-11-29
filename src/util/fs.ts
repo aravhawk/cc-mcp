@@ -38,7 +38,8 @@ async function lockIsStale(lock: string, staleMs: number): Promise<boolean> {
     }
     return Date.now() - info.mtimeMs > (holder > 0 ? staleMs : Math.min(staleMs, 2000));
   } catch {
-    return true;
+    // The holder released between our mkdir attempt and this check. Removing now could delete the next owner's lock.
+    return false;
   }
 }
 
