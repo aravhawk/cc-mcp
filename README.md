@@ -18,20 +18,16 @@ MCP client ──HTTPS──▶ Cloudflare Tunnel ──▶ cc-mcp (127.0.0.1) �
 
 ## Quickstart
 
-You need Node 22+, [Claude Code](https://docs.anthropic.com/en/docs/claude-code) signed in as the user that will run the server, and a hostname on Cloudflare. The [Pi deployment guide](docs/deploy-pi.md) covers systemd and the tunnel in full.
+You need Node 22+, [Claude Code](https://docs.anthropic.com/en/docs/claude-code) installed for the user that will run the server, and a hostname on Cloudflare.
 
 ```sh
 git clone https://github.com/aravhawk/cc-mcp && cd cc-mcp
 npm ci && npm run build && npm link      # provides the cc-mcp command
 
-claude login                              # or set CLAUDE_CODE_OAUTH_TOKEN from "claude setup-token"
-cc-mcp doctor                             # checks Node, claude, auth, directories, exposure
-cc-mcp token create --label hark --expires 90d     # printed once; save it
-
-export CC_MCP_PUBLIC_URL=https://cc.example.com
-export CC_MCP_TRUST_PROXY=true            # required behind a tunnel, see below
-cc-mcp serve                              # listens on 127.0.0.1:8787
+cc-mcp setup --public-url https://cc.example.com
 ```
+
+`cc-mcp setup` checks that Claude Code is signed in, writes the config, creates your first token (shown once), installs the background service, and prints the Cloudflare Tunnel commands for your hostname. Rerun it any time; it skips what exists. [Walkthrough](docs/deploy-pi.md).
 
 Point cloudflared at `http://127.0.0.1:8787` ([example config](deploy/cloudflared-config.yml)), then add this to your MCP client:
 
@@ -40,14 +36,17 @@ Point cloudflared at `http://127.0.0.1:8787` ([example config](deploy/cloudflare
 | URL | `https://cc.example.com/mcp` (Streamable HTTP) |
 | Header | `Authorization: Bearer <token>` |
 
-> **Behind a tunnel, set `CC_MCP_TRUST_PROXY=true`.** cloudflared connects from loopback, so without it every visitor on the internet shares the address 127.0.0.1 and five failed attempts lock out your own client. `cc-mcp doctor` warns when it sees a tunnel without it, and so does the server log.
+> **Behind a tunnel, `CC_MCP_TRUST_PROXY=true` is required.** cloudflared connects from loopback, so without it every visitor shares the address 127.0.0.1 and five failed attempts lock out your own client. `setup` sets it when you give a public URL; `cc-mcp doctor` warns when it is missing.
 
-Check it end to end:
+## Running it
 
-```sh
-curl -s https://cc.example.com/healthz
-# {"status":"ok"}
-```
+`cc-mcp service` keeps the server up in the background, restarts it on failure, and starts it at boot (systemd on Linux, launchd on macOS). Restarting the service never interrupts a running task. Updates are on by default for the service and are verified, health-checked and rolled back on failure; turn them off or pin a version with one variable. See [docs/service.md](docs/service.md) and [docs/updates.md](docs/updates.md).
+
+| Command | |
+| --- | --- |
+| `cc-mcp service status` / `logs -f` / `restart` | Look after the service. |
+| `cc-mcp update --check` | What would update, and why not. |
+| `cc-mcp doctor` | Claude, auth, service, updates, tunnel and exposure in one report. |
 
 ## Tools
 
@@ -80,11 +79,11 @@ CC_MCP_DEFAULT_MODEL=opus
 CC_MCP_MAX_EFFORT=high
 ```
 
-The full list is in [docs/configuration.md](docs/configuration.md). OAuth for clients that require it is covered in [docs/oauth.md](docs/oauth.md), and the moving parts in [docs/architecture.md](docs/architecture.md).
+The full list is in [docs/configuration.md](docs/configuration.md); the same variables can live in `~/.config/cc-mcp/env`. OAuth for clients that require it is covered in [docs/oauth.md](docs/oauth.md), and the moving parts in [docs/architecture.md](docs/architecture.md).
 
 ## Status
 
-Pre-1.0. The suite (`npm test`) runs against a fake `claude` binary, and CI covers Node 22 and 24. What has **not** been exercised yet: an authenticated Claude Code run through cc-mcp, a real Raspberry Pi behind a live Cloudflare Tunnel, and any particular MCP client (including Hark). Expect rough edges there and please open an issue.
+Pre-1.0. The suite (`npm test`) runs against a fake `claude` binary, and CI covers Node 22 and 24. The update flow is also tested against real server processes. What has **not** been exercised yet: the systemd and launchd integration on real machines (only unit generation and the command sequence are tested), updates against the live npm registry (nothing is published), an authenticated Claude Code run through cc-mcp, a real Raspberry Pi behind a live Cloudflare Tunnel, and any particular MCP client (including Hark). Expect rough edges there and please open an issue.
 
 ## Contributing and security
 

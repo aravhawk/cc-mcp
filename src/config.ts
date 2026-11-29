@@ -7,6 +7,7 @@ export type Effort = (typeof EFFORTS)[number];
 export class ConfigError extends Error {}
 
 export interface Config {
+  home: string;
   host: string;
   port: number;
   dataDir: string;
@@ -34,6 +35,8 @@ export interface Config {
   repoTools: string[];
   passEnv: string[];
   oauth: boolean;
+  autoUpdate: boolean;
+  pinVersion?: string;
   sharedTasks: boolean;
   logLevel: 'debug' | 'info' | 'warn' | 'error' | 'silent';
 }
@@ -49,9 +52,9 @@ export function loadConfig(env: Env = process.env): Config {
   const raw = (key: string): string | undefined => env[`CC_MCP_${key}`]?.trim() || undefined;
   const list = (key: string, fallback: string[] = []): string[] =>
     raw(key)?.split(',').map((s) => s.trim()).filter(Boolean) ?? fallback;
-  const bool = (key: string): boolean => {
+  const bool = (key: string, fallback = false): boolean => {
     const value = raw(key)?.toLowerCase();
-    if (value === undefined) return false;
+    if (value === undefined) return fallback;
     if (['1', 'true', 'yes', 'on'].includes(value)) return true;
     if (['0', 'false', 'no', 'off'].includes(value)) return false;
     throw new ConfigError(`CC_MCP_${key} must be true or false`);
@@ -97,10 +100,14 @@ export function loadConfig(env: Env = process.env): Config {
   const maxMinutes = num('MAX_MINUTES', Math.max(defaultMinutes, 240), 1, 10_080);
   if (defaultMinutes > maxMinutes) throw new ConfigError('CC_MCP_DEFAULT_MINUTES cannot exceed CC_MCP_MAX_MINUTES');
 
+  const pinVersion = raw('PIN_VERSION')?.replace(/^v/, '');
+  if (pinVersion && !/^\d+\.\d+\.\d+$/.test(pinVersion)) throw new ConfigError('CC_MCP_PIN_VERSION must look like 1.2.3');
+
   const logLevel = raw('LOG_LEVEL') ?? 'info';
   if (!['debug', 'info', 'warn', 'error', 'silent'].includes(logLevel)) throw new ConfigError('CC_MCP_LOG_LEVEL must be debug, info, warn, error or silent');
 
   return {
+    home,
     host: raw('HOST') ?? '127.0.0.1',
     port: num('PORT', 8787, 0, 65535),
     dataDir: join(home, 'data'),
@@ -128,6 +135,8 @@ export function loadConfig(env: Env = process.env): Config {
     repoTools: list('REPO_TOOLS', ['Read', 'Glob', 'Grep', 'Edit', 'Write']),
     passEnv: list('PASS_ENV'),
     oauth,
+    autoUpdate: bool('AUTO_UPDATE', true),
+    pinVersion,
     sharedTasks: bool('SHARED_TASKS'),
     logLevel: logLevel as Config['logLevel'],
   };

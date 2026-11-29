@@ -7,7 +7,9 @@ src/http      request pipeline: host/origin checks, rate limit + lockout, auth, 
 src/auth      token store (hashes), OAuth 2.1 endpoints, pairing codes
 src/mcp       the tool definitions; one stateless MCP server per request
 src/tasks     manager (API used by tools), scheduler (queue, spawning), runner (supervises claude)
-src/commands  token, pair and doctor CLI commands
+src/commands  CLI commands: token, pair, doctor, setup, service, update
+src/service   systemd and launchd backends, unit rendering, health checks
+src/update    release sources (npm, git), verification, swap and rollback
 ```
 
 ## A request
@@ -25,7 +27,11 @@ Everything about a task lives in `<data>/tasks/<id>/`: `meta.json` (immutable se
 3. The runner loops: take messages from the inbox, run one `claude -p --output-format stream-json` turn with the prompt on stdin, append events, update cost. When the inbox stays empty it marks the task completed.
 4. `send_message` drops a file in `inbox/`. A running runner picks it up after the current turn (or kills the turn first for `interrupt`); a finished task is re-queued and resumed with `--resume` on the same session id.
 
-Because the server only reads and writes files, it can restart at any time. On startup it re-adopts live runners and marks tasks whose runner died (reboot, `kill -9`) as `failed` with `stop_reason: runner_lost`. This is also why the systemd unit needs `KillMode=process`: the default would kill the runners together with the server.
+Because the server only reads and writes files, it can restart at any time. On startup it re-adopts live runners and marks tasks whose runner died (reboot, `kill -9`) as `failed` with `stop_reason: runner_lost`. This is also why the service unit sets `KillMode=process` (launchd: `AbandonProcessGroup`): the default would kill the runners together with the server.
+
+## Service and updates
+
+The unit runs `<home>/app/current/dist/cli.js serve`, where `current` is a symlink. An update stages a verified release under `app/releases/`, renames a new link over `current`, restarts the service and checks `/healthz` plus the version in `data/state/server.json`; on failure it renames the old link back. The check runs as a separate detached process, because it is the one that restarts the server. Details in [updates.md](updates.md).
 
 Status files are updated under a cross-process lock and written atomically, so the server, runners and the CLI can share them.
 
