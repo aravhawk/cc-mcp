@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import type { Config } from '../config.js';
 import { UserError } from '../errors.js';
 import { ensureDir } from '../util/fs.js';
-import { slugify } from '../util/misc.js';
+import { slugify } from '../util/text.js';
 import type { WorkspaceKind } from './types.js';
 
 const execFileAsync = promisify(execFile);
@@ -19,17 +19,17 @@ export interface WorkspaceRequest {
 export interface ResolvedWorkspace {
   workspace: WorkspaceKind;
   cwd: string;
-  source?: { path?: string; repo_url?: string };
+  repoUrl?: string;
 }
 
-export function isWithin(root: string, target: string): boolean {
+function isWithin(root: string, target: string): boolean {
   const rel = relative(root, target);
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
 
-export function validateRepoUrl(config: Pick<Config, 'allowRepoUrl' | 'repoUrlHosts'>, raw: string): string {
-  if (!config.allowRepoUrl) {
-    throw new UserError('repo_url is disabled on this server (operator must set CC_MCP_ALLOW_REPO_URL=true)');
+export function validateRepoUrl(config: Pick<Config, 'repoUrlHosts'>, raw: string): string {
+  if (config.repoUrlHosts.length === 0) {
+    throw new UserError('repo_url is disabled on this server (operator must set CC_MCP_REPO_URL_HOSTS)');
   }
   let url: URL;
   try {
@@ -67,7 +67,7 @@ async function resolveAllowedPath(config: Pick<Config, 'allowedRoots'>, requeste
 }
 
 export async function resolveWorkspace(
-  config: Pick<Config, 'allowedRoots' | 'researchDir' | 'dataDir' | 'allowRepoUrl' | 'repoUrlHosts'>,
+  config: Pick<Config, 'allowedRoots' | 'researchDir' | 'dataDir' | 'repoUrlHosts'>,
   taskId: string,
   name: string | undefined,
   req: WorkspaceRequest,
@@ -77,12 +77,12 @@ export async function resolveWorkspace(
 
   if (req.repo_url) {
     const url = validateRepoUrl(config, req.repo_url);
-    return { workspace: 'repo_url', cwd: join(config.dataDir, 'clones', taskId), source: { repo_url: url } };
+    return { workspace: 'repo_url', cwd: join(config.dataDir, 'clones', taskId), repoUrl: url };
   }
 
   if (req.path) {
     const real = await resolveAllowedPath(config, req.path);
-    if (req.isolation !== 'worktree') return { workspace: 'path', cwd: real, source: { path: real } };
+    if (req.isolation !== 'worktree') return { workspace: 'path', cwd: real };
     const dest = join(config.dataDir, 'worktrees', taskId);
     await ensureDir(join(config.dataDir, 'worktrees'));
     try {
@@ -90,7 +90,7 @@ export async function resolveWorkspace(
     } catch {
       throw new UserError('could not create a git worktree (is path a git repository with at least one commit?)');
     }
-    return { workspace: 'worktree', cwd: dest, source: { path: real } };
+    return { workspace: 'worktree', cwd: dest };
   }
 
   const slug = name ? slugify(name, 30) : '';

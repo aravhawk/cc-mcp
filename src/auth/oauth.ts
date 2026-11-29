@@ -2,7 +2,8 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Audit } from '../audit.js';
 import type { Config } from '../config.js';
-import { BodyTooLargeError, clientIp, escapeHtml, readBody, sendHtml, sendJson } from '../http/util.js';
+import { BodyTooLargeError, clientIp, readBody, sendJson } from '../http/util.js';
+import { sendAuthError, sendPairingPage } from './pages.js';
 import { SlidingWindowLimiter, type LimitResult } from './ratelimit.js';
 import { formatPairingCode, PAIRING_ALPHABET } from './pairing.js';
 import { makeToken, sha256Hex, type AuthStore, type OAuthClient, type PendingAuth } from './store.js';
@@ -188,33 +189,28 @@ export class OAuthService {
     return true;
   }
 
-  private errorPage(res: ServerResponse, message: string): boolean {
-    sendHtml(
-      res,
-      400,
-      `<!doctype html><meta charset="utf-8"><title>cc-mcp</title><body style="font-family:system-ui;max-width:32rem;margin:4rem auto"><h1>Authorization failed</h1><p>${escapeHtml(message)}</p></body>`,
-      { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'", 'cache-control': 'no-store' },
-    );
+  private reject(res: ServerResponse, message: string): true {
+    sendAuthError(res, message);
     return true;
   }
 
   private async authorize(res: ServerResponse, url: URL): Promise<boolean> {
     const q = url.searchParams;
     const client = (await this.store.read()).clients.find((c) => c.client_id === q.get('client_id'));
-    if (!client) return this.errorPage(res, 'Unknown client_id. The client must register first.');
+    if (!client) return this.reject(res, 'Unknown client_id. The client must register first.');
     const redirectUri = q.get('redirect_uri') ?? (client.redirect_uris.length === 1 ? client.redirect_uris[0] : null);
-    if (!redirectUri || !client.redirect_uris.includes(redirectUri)) return this.errorPage(res, 'redirect_uri does not match a registered URI.');
-    if (q.get('response_type') !== 'code') return this.errorPage(res, 'response_type must be "code".');
+    if (!redirectUri || !client.redirect_uris.includes(redirectUri)) return this.reject(res, 'redirect_uri does not match a registered URI.');
+    if (q.get('response_type') !== 'code') return this.reject(res, 'response_type must be "code".');
     const challenge = q.get('code_challenge');
     if (!challenge || q.get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) {
-      return this.errorPage(res, 'PKCE with code_challenge_method=S256 is required.');
+      return this.reject(res, 'PKCE with code_challenge_method=S256 is required.');
     }
     const resource = q.get('resource');
     if (resource && resource.replace(/\/$/, '') !== `${this.issuer}/mcp` && resource.replace(/\/$/, '') !== this.issuer) {
-      return this.errorPage(res, 'Unknown resource.');
+      return this.reject(res, 'Unknown resource.');
     }
     const state = q.get('state') ?? undefined;
-    if (state && state.length > 512) return this.errorPage(res, 'state is too long.');
+    if (state && state.length > 512) return this.reject(res, 'state is too long.');
 
     const code = Array.from({ length: 8 }, () => PAIRING_ALPHABET[randomInt(PAIRING_ALPHABET.length)]).join('');
     const now = Date.now();
@@ -236,38 +232,11 @@ export class OAuthService {
       s.pending.push(pending);
       return true;
     });
-    if (!created) return this.errorPage(res, 'Too many pending authorizations. Try again in a few minutes.');
+    if (!created) return this.reject(res, 'Too many pending authorizations. Try again in a few minutes.');
     this.audit.log('oauth_authorize_started', { client_id: client.client_id, client_name: client.client_name });
 
-    const nonce = randomBytes(16).toString('base64');
-    sendHtml(res, 200, this.pairingPage(client, redirectUri, formatPairingCode(code), pending.id, nonce), {
-      'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
-      'cache-control': 'no-store',
-      'referrer-policy': 'no-referrer',
-      'x-frame-options': 'DENY',
-    });
+    sendPairingPage(res, { clientName: client.client_name, redirectHost: new URL(redirectUri).host, code: formatPairingCode(code), requestId: pending.id });
     return true;
-  }
-
-  private pairingPage(client: OAuthClient, redirectUri: string, code: string, id: string, nonce: string): string {
-    const host = new URL(redirectUri).host;
-    return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pair with cc-mcp</title>
-<style>body{font-family:system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem;line-height:1.5}code{background:#eee;padding:.15rem .4rem;border-radius:4px}.code{font-size:2rem;letter-spacing:.2rem;font-family:ui-monospace,monospace;margin:1rem 0}.muted{color:#666}</style></head>
-<body><h1>Approve "${escapeHtml(client.client_name)}"?</h1>
-<p>This client (redirecting to <strong>${escapeHtml(host)}</strong>) wants access to your cc-mcp server.</p>
-<p>On the machine running cc-mcp, run:</p>
-<div class="code">${escapeHtml(code)}</div>
-<p><code>cc-mcp pair ${escapeHtml(code)}</code></p>
-<p class="muted" id="s">Waiting for approval (expires in 10 minutes)…</p>
-<noscript><p>JavaScript is required to finish automatically. After approving, reload this page is not enough; restart the connection from your client.</p></noscript>
-<script nonce="${nonce}">
-const id=${JSON.stringify(id)};const el=document.getElementById('s');
-async function poll(){try{const r=await fetch('/authorize/status?id='+id,{cache:'no-store'});const j=await r.json();
-if(j.redirect){el.textContent='Approved. Redirecting…';location.assign(j.redirect);return}
-if(j.status==='expired'){el.textContent='This request expired. Start again from your client.';return}
-if(j.status==='done'){el.textContent='Done. You can close this tab.';return}}catch(e){}setTimeout(poll,2000)}poll();
-</script></body></html>`;
   }
 
   private async status(res: ServerResponse, url: URL): Promise<boolean> {

@@ -1,11 +1,11 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, realpathSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
-import { formatChecks, runDoctor } from '../src/doctor.js';
+import { formatChecks, runDoctor } from '../src/commands/doctor.js';
 import { fakeClaude, root } from './helpers.js';
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'cc-mcp-cli-')));
@@ -70,9 +70,31 @@ describe('cc-mcp CLI', () => {
     expect(cli('doctor', '--json').status).toBe(0);
   });
 
-  it('warns about public exposure without a trusted proxy', async () => {
-    const config = loadConfig({ CC_MCP_HOME: home, CC_MCP_CLAUDE_BIN: fakeClaude, CC_MCP_PUBLIC_URL: 'https://cc.example.com' });
-    const checks = await runDoctor(config, { env: { PATH: process.env.PATH } });
-    expect(checks.find((c) => c.name === 'trusted proxy')?.status).toBe('warn');
+  describe('trust proxy check', () => {
+    const doctor = (env: Record<string, string>, homeDir = home) =>
+      runDoctor(loadConfig({ CC_MCP_HOME: home, CC_MCP_CLAUDE_BIN: fakeClaude, ...env }), { env: { PATH: process.env.PATH }, home: homeDir });
+    const trust = (checks: Awaited<ReturnType<typeof doctor>>) => checks.find((c) => c.name === 'trust proxy')!;
+
+    it('warns loudly when a public URL is configured without CC_MCP_TRUST_PROXY', async () => {
+      const check = trust(await doctor({ CC_MCP_PUBLIC_URL: 'https://cc.example.com' }));
+      expect(check.status).toBe('warn');
+      expect(check.detail).toContain('CC_MCP_TRUST_PROXY=true');
+      expect(check.detail).toContain('lock out');
+    });
+
+    it('warns when a cloudflared config exists on the host', async () => {
+      const fakeHome = realpathSync(mkdtempSync(join(tmpdir(), 'cc-mcp-home-')));
+      mkdirSync(join(fakeHome, '.cloudflared'));
+      writeFileSync(join(fakeHome, '.cloudflared', 'config.yml'), 'tunnel: x\n');
+      const check = trust(await doctor({}, fakeHome));
+      expect(check.status).toBe('warn');
+      expect(check.detail).toContain('cloudflared config');
+    });
+
+    it('is satisfied when the proxy is trusted, and quiet when there is no tunnel', async () => {
+      expect(trust(await doctor({ CC_MCP_PUBLIC_URL: 'https://cc.example.com', CC_MCP_TRUST_PROXY: 'true' })).status).toBe('ok');
+      const bare = realpathSync(mkdtempSync(join(tmpdir(), 'cc-mcp-home-')));
+      expect(trust(await doctor({}, bare)).status).toBe('ok');
+    });
   });
 });

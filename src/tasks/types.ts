@@ -1,13 +1,12 @@
-import type { Effort, PermissionMode } from '../config.js';
+import type { Effort } from '../config.js';
 
 export type TaskState = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'timed_out';
 
-export const TERMINAL_STATES: readonly TaskState[] = ['completed', 'failed', 'cancelled', 'timed_out'];
-export const isTerminal = (state: TaskState): boolean => TERMINAL_STATES.includes(state);
+export const isTerminal = (state: TaskState): boolean => state !== 'queued' && state !== 'running';
 
 export type WorkspaceKind = 'research' | 'path' | 'worktree' | 'repo_url';
 
-/** Immutable-ish description of a task. Name and tags can change via update_task. */
+/** Fixed at creation, except name and tags (update_task). */
 export interface TaskMeta {
   id: string;
   owner: string;
@@ -16,19 +15,17 @@ export interface TaskMeta {
   prompt: string;
   workspace: WorkspaceKind;
   cwd: string;
-  source?: { path?: string; repo_url?: string };
+  repoUrl?: string;
   model: string;
   effort: Effort;
-  permissionMode: PermissionMode;
   allowedTools: string[];
-  strictMcp: boolean;
   maxMinutes: number;
   maxBudgetUsd?: number;
   sessionId: string;
   createdAt: string;
 }
 
-/** Mutable runtime state, owned by the runner process (and the server for queue transitions). */
+/** Runtime state. The runner owns it while a task runs; the server writes it for queue transitions. */
 export interface TaskStatus {
   state: TaskState;
   queuedAt: string;
@@ -40,9 +37,7 @@ export interface TaskStatus {
   claudePid?: number;
   sessionEstablished: boolean;
   turns: number;
-  activeMs: number;
   costUsd: number;
-  claudeTurns: number;
   eventCount: number;
   result?: string;
   error?: string;
@@ -60,9 +55,4 @@ export interface InboxMessage {
   interrupt: boolean;
   from: string;
   ts: string;
-}
-
-export interface Principal {
-  tokenId: string;
-  label: string;
 }

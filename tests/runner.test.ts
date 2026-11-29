@@ -97,9 +97,9 @@ describe('detached runner', () => {
     const now = new Date().toISOString();
     const meta: TaskMeta = {
       id, owner: 'x', tags: [], prompt: 'SLEEP:60000', workspace: 'research', cwd, model: 'opus', effort: 'high',
-      permissionMode: 'acceptEdits', allowedTools: [], strictMcp: true, maxMinutes: 0.02, sessionId: '11111111-1111-4111-8111-111111111111', createdAt: now,
+      allowedTools: [], maxMinutes: 0.02, sessionId: '11111111-1111-4111-8111-111111111111', createdAt: now,
     };
-    const status: TaskStatus = { state: 'queued', queuedAt: now, updatedAt: now, sessionEstablished: false, turns: 0, activeMs: 0, costUsd: 0, claudeTurns: 0, eventCount: 0 };
+    const status: TaskStatus = { state: 'queued', queuedAt: now, updatedAt: now, sessionEstablished: false, turns: 0, costUsd: 0, eventCount: 0 };
     await store.create(meta, status, { text: 'SLEEP:60000 timeout', interrupt: false, from: 'x', ts: now });
     await runTask({ taskDir: store.dir(id), claudeBin: fakeClaude, pollMs: 100, killGraceMs: 500 });
     const final = (await store.getStatus(id))!;
@@ -116,9 +116,9 @@ describe('detached runner', () => {
     const now = new Date().toISOString();
     const meta: TaskMeta = {
       id, owner: 'x', tags: [], prompt: 'hi', workspace: 'research', cwd, model: 'opus', effort: 'high',
-      permissionMode: 'acceptEdits', allowedTools: [], strictMcp: true, maxMinutes: 1, sessionId: '22222222-2222-4222-8222-222222222222', createdAt: now,
+      allowedTools: [], maxMinutes: 1, sessionId: '22222222-2222-4222-8222-222222222222', createdAt: now,
     };
-    const status: TaskStatus = { state: 'queued', queuedAt: now, updatedAt: now, sessionEstablished: false, turns: 0, activeMs: 0, costUsd: 0, claudeTurns: 0, eventCount: 0 };
+    const status: TaskStatus = { state: 'queued', queuedAt: now, updatedAt: now, sessionEstablished: false, turns: 0, costUsd: 0, eventCount: 0 };
     await store.create(meta, status, { text: 'hi', interrupt: false, from: 'x', ts: now });
     await runTask({ taskDir: store.dir(id), claudeBin: '/nonexistent/claude' });
     const final = (await store.getStatus(id))!;
@@ -148,7 +148,7 @@ describe('task policy', () => {
   });
 
   it('enforces effort ceiling, model allowlist, time and budget limits', async () => {
-    srv = await startTestServer({ CC_MCP_MAX_MINUTES_CEILING: '60' });
+    srv = await startTestServer({ CC_MCP_MAX_MINUTES: '60' });
     const c = await srv.client(await srv.token('t'));
     expect((await c.raw.listTools()).tools.find((t) => t.name === 'start_task')!.inputSchema.properties!.effort).toMatchObject({ enum: ['low', 'medium', 'high'] });
     const high = await c.call('start_task', { prompt: 'x', effort: 'low', model: 'sonnet' });

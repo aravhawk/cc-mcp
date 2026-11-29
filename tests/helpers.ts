@@ -11,7 +11,7 @@ import { startServer, type Running } from '../src/serve.js';
 
 export const root = fileURLToPath(new URL('..', import.meta.url));
 export const fakeClaude = join(root, 'tests/fixtures/fake-claude.mjs');
-export const runnerEntry = join(root, 'dist/runner-main.js');
+const runnerEntry = join(root, 'dist/runner-main.js');
 chmodSync(fakeClaude, 0o755);
 
 export interface TestServer {
@@ -20,6 +20,7 @@ export interface TestServer {
   url: string;
   home: string;
   claudeLog: string;
+  logs: string[];
   auditLog: () => Array<Record<string, unknown>>;
   claudeCalls: () => Array<{ args: string[]; prompt: string; cwd: string; env: { keys: string[]; oauth: string | null; apiKey: string | null; leaked: string | null } }>;
   token: (label?: string, opts?: { expiresInMs?: number }) => Promise<string>;
@@ -60,8 +61,10 @@ export async function startTestServer(
     process.env[k] = v;
   }
   const config2 = { ...config, passEnv: [...config.passEnv, 'FAKE_CLAUDE_LOG'] };
+  const logs: string[] = [];
+  const log = createLogger('warn', (line) => logs.push(line));
 
-  let running = await startServer(config2, { manager: { runnerEntry, pollMs: 50, staleHeartbeatMs: opts.staleHeartbeatMs }, log: createLogger('silent') });
+  let running = await startServer(config2, { manager: { runnerEntry, pollMs: 50, staleHeartbeatMs: opts.staleHeartbeatMs }, log });
   const clients: Client[] = [];
   const server: TestServer = {
     running,
@@ -71,6 +74,7 @@ export async function startTestServer(
     },
     home,
     claudeLog,
+    logs,
     auditLog: () => {
       const file = join(config2.dataDir, 'audit.log');
       return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
@@ -99,7 +103,7 @@ export async function startTestServer(
     },
     restart: async () => {
       await running.stop();
-      running = await startServer(config2, { manager: { runnerEntry, pollMs: 50, staleHeartbeatMs: opts.staleHeartbeatMs }, log: createLogger('silent') });
+      running = await startServer(config2, { manager: { runnerEntry, pollMs: 50, staleHeartbeatMs: opts.staleHeartbeatMs }, log });
       server.running = running;
     },
     cleanup: async () => {

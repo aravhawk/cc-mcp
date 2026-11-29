@@ -60,15 +60,15 @@ export type VerifyResult =
   | { ok: true; principal: Principal; record: TokenRecord }
   | { ok: false; reason: 'malformed' | 'invalid' | 'revoked' | 'expired' };
 
-export const TOKEN_PREFIX: Record<TokenKind, string> = { bearer: 'ccm_', oauth_access: 'cca_', oauth_refresh: 'ccr_' };
+const TOKEN_PREFIX: Record<TokenKind, string> = { bearer: 'ccm_', oauth_access: 'cca_', oauth_refresh: 'ccr_' };
 const TOKEN_SHAPE = /^cc[mar]_[A-Za-z0-9_-]{43}$/;
-export const LABEL_SHAPE = /^[A-Za-z0-9._:@ -]{1,64}$/;
+const LABEL_SHAPE = /^[A-Za-z0-9._:@ -]{1,64}$/;
 
 export function sha256Hex(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
-export function randomToken(kind: TokenKind): string {
+function randomToken(kind: TokenKind): string {
   return TOKEN_PREFIX[kind] + randomBytes(32).toString('base64url');
 }
 
@@ -98,8 +98,8 @@ export class AuthStore {
   readonly file: string;
   private cache?: { sig: string; state: AuthState };
 
-  constructor(stateDir: string) {
-    this.file = join(stateDir, 'auth.json');
+  constructor(dataDir: string) {
+    this.file = join(dataDir, 'state', 'auth.json');
   }
 
   private async signature(): Promise<string> {

@@ -4,13 +4,17 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { LockoutTracker, SlidingWindowLimiter } from '../src/auth/ratelimit.js';
 import { ConfigError, loadConfig, modelAllowed } from '../src/config.js';
-import { compareVersions } from '../src/doctor.js';
+import { compareVersions } from '../src/commands/doctor.js';
 import { redact, registerSecret } from '../src/redact.js';
 import { buildChildEnv } from '../src/tasks/env.js';
+import { buildClaudeArgs } from '../src/tasks/claude.js';
+import { parseQuery } from '../src/tasks/search.js';
+import type { TaskMeta } from '../src/tasks/types.js';
+import { resolveLimits } from '../src/tasks/validate.js';
 import { resolveWorkspace, validateRepoUrl } from '../src/tasks/workspace.js';
 import { UserError } from '../src/errors.js';
 import { withLock } from '../src/util/fs.js';
-import { parseDuration } from '../src/util/misc.js';
+import { parseDuration } from '../src/util/duration.js';
 
 describe('SlidingWindowLimiter', () => {
   it('allows up to the limit then blocks until the window slides', () => {
@@ -98,15 +102,14 @@ describe('config', () => {
     expect(c.host).toBe('127.0.0.1');
     expect(c.maxConcurrent).toBe(2);
     expect(c.rateLimitPerMinute).toBe(300);
-    expect(c.allowRepoUrl).toBe(false);
+    expect(c.repoUrlHosts).toEqual([]);
     expect(c.allowedRoots).toEqual([]);
     expect(c.trustProxy).toBe(false);
     expect(c.oauth).toBe(false);
-    expect(c.inheritMcp).toBe(false);
-    expect(c.defaultEffort).toBe('high');
     expect(c.maxEffort).toBe('high');
     expect(c.defaultModel).toBe('opus');
     expect(c.researchDir).toBe('/tmp/x/research');
+    expect(c.dataDir).toBe('/tmp/x/data');
     expect(c.allowedHosts).toContain('localhost');
   });
 
@@ -114,8 +117,8 @@ describe('config', () => {
     expect(loadConfig({ CC_MCP_PUBLIC_URL: 'https://cc.example.com/ignored' }).allowedHosts).toContain('cc.example.com');
     expect(() => loadConfig({ CC_MCP_OAUTH: 'true' })).toThrow(ConfigError);
     expect(() => loadConfig({ CC_MCP_PORT: 'abc' })).toThrow(ConfigError);
-    expect(() => loadConfig({ CC_MCP_PERMISSION_MODE: 'bypassPermissions' })).toThrow(/never runs Claude Code without permission/);
-    expect(() => loadConfig({ CC_MCP_DEFAULT_EFFORT: 'max' })).toThrow(/cannot exceed/);
+    expect(() => loadConfig({ CC_MCP_MAX_EFFORT: 'turbo' })).toThrow(/must be one of/);
+    expect(() => loadConfig({ CC_MCP_DEFAULT_MINUTES: '90', CC_MCP_MAX_MINUTES: '60' })).toThrow(/cannot exceed/);
     expect(() => loadConfig({ CC_MCP_ALLOWED_ROOTS: 'relative/path' })).toThrow(ConfigError);
   });
 
@@ -154,8 +157,7 @@ describe('workspace resolution', () => {
     allowedRoots: [allowed],
     researchDir: join(base, 'research'),
     dataDir: join(base, 'data'),
-    allowRepoUrl: false,
-    repoUrlHosts: ['github.com'],
+    repoUrlHosts: [] as string[],
   };
 
   it('defaults to a managed scratch directory', async () => {
@@ -176,11 +178,67 @@ describe('workspace resolution', () => {
 
   it('keeps repo_url off by default and validates it when on', () => {
     expect(() => validateRepoUrl(cfg, 'https://github.com/a/b')).toThrow(/disabled/);
-    const on = { ...cfg, allowRepoUrl: true };
+    const on = { ...cfg, repoUrlHosts: ['github.com'] };
     expect(validateRepoUrl(on, 'https://github.com/aravhawk/cc-mcp')).toBe('https://github.com/aravhawk/cc-mcp');
     for (const bad of ['http://github.com/a/b', 'https://evil.com/a/b', 'https://user:pw@github.com/a/b', 'file:///etc/passwd', 'https://github.com/a/b?x=1', 'https://github.com/a', 'ssh://git@github.com/a/b']) {
       expect(() => validateRepoUrl(on, bad), bad).toThrow(UserError);
     }
+  });
+});
+
+describe('buildClaudeArgs', () => {
+  const meta: TaskMeta = {
+    id: 't_x', owner: 'o', tags: [], prompt: 'p', workspace: 'path', cwd: '/w', model: 'opus', effort: 'high',
+    allowedTools: ['Read', 'Bash(git status *)', 'Bash(git diff *)'], maxMinutes: 5, maxBudgetUsd: 2,
+    sessionId: '33333333-3333-4333-8333-333333333333', createdAt: '2026-01-01T00:00:00Z',
+  };
+  const value = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
+
+  it('limits tools to bare names and pre-approves the patterns', () => {
+    const args = buildClaudeArgs(meta, { sessionEstablished: false, costUsd: 0 });
+    expect(value(args, '--tools')).toBe('Read,Bash');
+    expect(value(args, '--allowedTools')).toBe('Read,Bash(git status *),Bash(git diff *)');
+    expect(args).toContain('--strict-mcp-config');
+    expect(value(args, '--permission-mode')).toBe('acceptEdits');
+    expect(args).not.toContain('--bare');
+  });
+
+  it('starts a session once, then resumes it with the remaining budget', () => {
+    const first = buildClaudeArgs(meta, { sessionEstablished: false, costUsd: 0 });
+    expect(value(first, '--session-id')).toBe(meta.sessionId);
+    expect(value(first, '--max-budget-usd')).toBe('2.00');
+    const later = buildClaudeArgs(meta, { sessionEstablished: true, costUsd: 1.25 });
+    expect(value(later, '--resume')).toBe(meta.sessionId);
+    expect(later).not.toContain('--session-id');
+    expect(value(later, '--max-budget-usd')).toBe('0.75');
+  });
+});
+
+describe('resolveLimits', () => {
+  const config = loadConfig({ CC_MCP_MAX_BUDGET_USD: '5' });
+
+  it('applies server defaults', () => {
+    expect(resolveLimits(config, {})).toEqual({ model: 'opus', effort: 'high', maxMinutes: 30, maxBudgetUsd: 5 });
+  });
+
+  it('rejects values above the operator ceilings', () => {
+    expect(() => resolveLimits(config, { effort: 'max' })).toThrow(/exceeds/);
+    expect(() => resolveLimits(config, { max_minutes: 241 })).toThrow(/between 1 and 240/);
+    expect(() => resolveLimits(config, { max_minutes: 1.5 })).toThrow(UserError);
+    expect(() => resolveLimits(config, { max_budget_usd: 6 })).toThrow(/at most 5/);
+    expect(() => resolveLimits(config, { model: 'gpt-4' })).toThrow(/not allowed/);
+  });
+
+  it('lets the operator raise the effort ceiling and lowers the default to fit a lower one', () => {
+    expect(resolveLimits(loadConfig({ CC_MCP_MAX_EFFORT: 'max' }), { effort: 'max' }).effort).toBe('max');
+    expect(resolveLimits(loadConfig({ CC_MCP_MAX_EFFORT: 'low' }), {}).effort).toBe('low');
+  });
+});
+
+describe('parseQuery', () => {
+  it('splits words and keeps quoted phrases together', () => {
+    expect(parseQuery('Pelican "water bird" facts')).toEqual(['pelican', 'water bird', 'facts']);
+    expect(parseQuery('   ')).toEqual([]);
   });
 });
 

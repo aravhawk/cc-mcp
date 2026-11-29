@@ -26,13 +26,14 @@ claude login                 # interactive; stores credentials under ~/.claude
 ## 2. Install cc-mcp
 
 ```sh
-npm install -g cc-mcp                       # once published
-# or from source:
-git clone https://github.com/aravhawk/cc-mcp && cd cc-mcp && npm ci && npm run build && npm link
+git clone https://github.com/aravhawk/cc-mcp && cd cc-mcp
+npm ci && npm run build && npm link     # provides the cc-mcp command
 cc-mcp doctor
 ```
 
-`doctor` should show only ✔ lines, plus warnings you understand (for example no tokens yet). `cc-mcp doctor --live` also sends one prompt through Claude Code to prove the whole path works.
+cc-mcp is not on npm yet, so install from source. Run `git pull && npm ci && npm run build` to update.
+
+`doctor` should show ✔ lines plus warnings you understand (no tokens yet, no public URL until the next step). `cc-mcp doctor --live` also sends one prompt through Claude Code to prove the whole path works.
 
 ## 3. Configure
 
@@ -42,11 +43,13 @@ cp deploy/cc-mcp.env.example ~/.config/cc-mcp/env && chmod 600 ~/.config/cc-mcp/
 $EDITOR ~/.config/cc-mcp/env        # set CC_MCP_PUBLIC_URL to your hostname
 ```
 
+> **Set `CC_MCP_TRUST_PROXY=true`. This is not optional behind a tunnel.** cloudflared connects from loopback, so without it every visitor on the internet shares the address 127.0.0.1. Five failed guesses from anyone then lock out your own client, and per-IP rate limits become one global limit. `cc-mcp doctor` and the server log both warn when they detect a tunnel without it.
+
 The three network settings that matter:
 
 - `CC_MCP_HOST=127.0.0.1` (the default): cloudflared connects over loopback; nothing on your LAN can reach the server.
 - `CC_MCP_PUBLIC_URL=https://cc.example.com`: puts the tunnel hostname in the allowed Host list. Without it, requests through the tunnel get 421.
-- `CC_MCP_TRUST_PROXY=true`: use `CF-Connecting-IP` for rate limiting and lockout. Without it every internet visitor looks like 127.0.0.1, so a single attacker could lock out your own client. The header is only believed when the TCP peer is loopback.
+- `CC_MCP_TRUST_PROXY=true`: use `CF-Connecting-IP` for rate limiting and lockout. The header is only believed when the TCP peer is loopback, so it cannot be spoofed from the network.
 
 ## 4. Create a token
 
@@ -113,7 +116,7 @@ If the client only supports OAuth connectors, enable it as described in [oauth.m
 | Is it healthy? | `cc-mcp doctor`, `curl localhost:8787/healthz` |
 | Who did what? | `jq . ~/cc-mcp/data/audit.log` (auth failures, lockouts, task starts and cancels, token changes) |
 | Revoke a client | `cc-mcp token revoke hark` |
-| Update | `npm install -g cc-mcp@latest && systemctl --user restart cc-mcp` (running tasks keep going) |
+| Update | `git pull && npm ci && npm run build && systemctl --user restart cc-mcp` (running tasks keep going) |
 | Free disk | Old task directories under `~/cc-mcp/data/tasks` and `~/cc-mcp/research` can be deleted when you no longer need them. |
 
 On a Pi 5, keep `CC_MCP_MAX_CONCURRENT` at 2 or lower unless you have measured memory: each Claude Code process is a Node program that can use several hundred megabytes while it works.

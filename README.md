@@ -1,126 +1,95 @@
 # cc-mcp
 
-A self-hosted [MCP](https://modelcontextprotocol.io) server that turns Claude Code into an asynchronous task runner for remote agents.
+Run Claude Code as an async task runner for remote MCP clients, from a machine you own.
 
-Point a cloud assistant (Hark, Claude, anything that speaks remote MCP over Streamable HTTP) at your own machine, and let it hand off long research and analysis jobs to Claude Code running on your subscription. The agent starts a task, goes about its day, and comes back later for the result.
+Cloud assistants can't reach your Pi, and your Pi has a Claude subscription doing nothing. cc-mcp is a small MCP server that closes the gap: the assistant calls `start_task`, goes away, and comes back for the result while Claude Code works on your hardware.
 
 ```
- cloud MCP client ──HTTPS──▶ Cloudflare Tunnel ──▶ cc-mcp (127.0.0.1) ──▶ detached runner ──▶ claude -p
-   Authorization: Bearer ...                         auth · limits · audit      one per task        stream-json
+MCP client ──HTTPS──▶ Cloudflare Tunnel ──▶ cc-mcp (127.0.0.1) ──▶ detached runner ──▶ claude -p
+ Bearer token or OAuth                       auth · limits · audit     one per task      stream-json
 ```
 
 ## Why
 
-- **Async by design.** `start_task` returns immediately; the work runs in a detached per-task runner that survives restarts of the server. Poll, block with a timeout, or page through the transcript.
-- **Built for research, not just code.** A task without a repository runs in a fresh managed scratch directory with web search and file tools and no shell. The final message comes back as the task result.
-- **Safe to expose.** Hashed per-client tokens, optional OAuth 2.1 with operator pairing, per-IP rate limiting with exponential lockout, host and origin checks, a body cap, an audit log, and deny-by-default capabilities. See [docs/security.md](docs/security.md).
-- **Runs on a Raspberry Pi.** Plain Node 22, no native modules, no database. Everything is files under one directory.
-- **Uses your Claude subscription.** Authenticate once with `claude login` or a long-lived `claude setup-token` token. cc-mcp never uses `--bare` and never passes an API key to tasks unless you opt in.
+- **Tasks outlive requests.** Each task runs in its own detached process. Restart the server, lose the connection, close the laptop: the task keeps going, and `wait_task` never blocks longer than a tunnel tolerates.
+- **Research first.** A task with no repository runs in a fresh scratch directory with web search and file tools and no shell. The last message is the result.
+- **Safe to leave on the internet.** Per-client hashed tokens, optional OAuth 2.1 approved from your own shell, per-IP lockout, host and origin checks, an audit log, and a locked-down child environment. [Threat model](docs/security.md).
+- **Plain Node.** Node 22, no native modules, no database; state is files in one directory.
 
-## Quickstart (Raspberry Pi 5 + Cloudflare Tunnel)
+## Quickstart
 
-Full walkthrough with systemd and cloudflared: [docs/deploy-pi.md](docs/deploy-pi.md). The short version:
-
-```sh
-# 1. Install (Node 22+ and Claude Code are prerequisites)
-npm install -g cc-mcp                  # until it is published: see "Install from source" below
-claude login                           # or: claude setup-token, then export CLAUDE_CODE_OAUTH_TOKEN
-
-# 2. Check the machine
-cc-mcp doctor
-
-# 3. Create a token for your client (shown once)
-cc-mcp token create --label hark --expires 90d
-
-# 4. Run the server, bound to loopback only
-CC_MCP_PUBLIC_URL=https://cc.example.com CC_MCP_TRUST_PROXY=true cc-mcp serve
-
-# 5. Expose it with cloudflared (see deploy/cloudflared-config.yml), then in your client add:
-#    URL:    https://cc.example.com/mcp
-#    Header: Authorization: Bearer <the token from step 3>
-```
-
-Smoke test from anywhere:
-
-```sh
-curl -s https://cc.example.com/healthz                       # {"status":"ok"}
-curl -s -X POST https://cc.example.com/mcp \
-  -H 'authorization: Bearer <token>' -H 'content-type: application/json' \
-  -H 'accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
-```
-
-### Install from source
+You need Node 22+, [Claude Code](https://docs.anthropic.com/en/docs/claude-code) signed in as the user that will run the server, and a hostname on Cloudflare. The [Pi deployment guide](docs/deploy-pi.md) covers systemd and the tunnel in full.
 
 ```sh
 git clone https://github.com/aravhawk/cc-mcp && cd cc-mcp
-npm ci && npm run build && npm link     # provides the cc-mcp command
+npm ci && npm run build && npm link      # provides the cc-mcp command
+
+claude login                              # or set CLAUDE_CODE_OAUTH_TOKEN from "claude setup-token"
+cc-mcp doctor                             # checks Node, claude, auth, directories, exposure
+cc-mcp token create --label hark --expires 90d     # printed once; save it
+
+export CC_MCP_PUBLIC_URL=https://cc.example.com
+export CC_MCP_TRUST_PROXY=true            # required behind a tunnel, see below
+cc-mcp serve                              # listens on 127.0.0.1:8787
+```
+
+Point cloudflared at `http://127.0.0.1:8787` ([example config](deploy/cloudflared-config.yml)), then add this to your MCP client:
+
+| | |
+| --- | --- |
+| URL | `https://cc.example.com/mcp` (Streamable HTTP) |
+| Header | `Authorization: Bearer <token>` |
+
+> **Behind a tunnel, set `CC_MCP_TRUST_PROXY=true`.** cloudflared connects from loopback, so without it every visitor on the internet shares the address 127.0.0.1 and five failed attempts lock out your own client. `cc-mcp doctor` warns when it sees a tunnel without it, and so does the server log.
+
+Check it end to end:
+
+```sh
+curl -s https://cc.example.com/healthz
+# {"status":"ok"}
 ```
 
 ## Tools
 
-| Tool | What it does |
+| Tool | Purpose |
 | --- | --- |
-| `start_task` | Start an async task. No `path`/`repo_url` means research mode. Returns the task id at once. |
-| `get_task` | State, cost, and the final result text once finished. Non-blocking. |
-| `wait_task` | Block up to `timeout_seconds` (capped at 90 by default) for the task to finish. |
-| `get_events` | Page through the transcript: assistant text, tool calls, tool results. |
-| `send_message` | Follow up on a task: join a running one, interrupt it, or resume a finished one in the same session. |
-| `cancel_task` | Stop a queued or running task. It can be resumed later. |
-| `list_tasks` | Your tasks, newest first, filtered by state or tag. |
-| `search_tasks` | Full-text search over names, tags, prompts, results and transcripts. |
-| `update_task` | Rename or retag a task. |
-| `ask` | Start a research task and block for the answer in one call. |
+| `start_task` | Start a task and get its id back at once. No `path` means research mode. |
+| `wait_task` / `get_task` | Block up to 90 s, or check without blocking. Finished tasks return their result text. |
+| `get_events` | Page through the transcript: assistant text, tool calls, results. |
+| `send_message` | Join a running task, interrupt it, or resume a finished one in the same Claude Code session. |
+| `cancel_task` | Stop a task; it can be resumed later. |
+| `list_tasks` / `search_tasks` / `update_task` | Browse, full-text search, rename and tag. |
+| `ask` | Start a research task and wait for the answer in one call. |
 
-Details and examples: [docs/tools.md](docs/tools.md).
+Arguments, states and examples are in [docs/tools.md](docs/tools.md).
 
-### Research mode
+## Working in a repository
 
-`start_task` with only a `prompt` creates `~/cc-mcp/research/<task-id>-<name>/` and runs Claude Code there, with web search, web fetch and file tools but no shell. Defaults: model `opus`, effort `high` (the server refuses anything above `high` unless the operator raises `CC_MCP_MAX_EFFORT`), 30 minutes, at most 2 tasks at once and 20 queued. Tell it what you want back; the last message becomes `result`.
-
-### Working in a repository
-
-Path-based tasks are off until you set `CC_MCP_ALLOWED_ROOTS`. With it, `path` must resolve (after symlinks) inside an allowed root, and `isolation: "worktree"` runs the task in a throwaway git worktree instead of editing the directory in place. `repo_url` (clone a repository first) needs `CC_MCP_ALLOW_REPO_URL=true` and is limited to https URLs on `CC_MCP_REPO_URL_HOSTS`.
-
-## Authentication
-
-- **Bearer tokens** (simple clients): `cc-mcp token create|list|revoke|rotate`. Tokens are 256-bit random values, stored only as SHA-256 hashes, compared in constant time, optionally expiring. `rotate --grace 1h` lets you swap a token in a client without downtime.
-- **OAuth 2.1** (clients that insist on it): set `CC_MCP_OAUTH=true`. Dynamic client registration, PKCE (S256 only) and rotating refresh tokens, with consent given on the Pi by running `cc-mcp pair <code>`. See [docs/oauth.md](docs/oauth.md).
+Off by default. Set `CC_MCP_ALLOWED_ROOTS` and clients can pass a `path` inside those directories, optionally with `isolation: "worktree"` to work in a throwaway git worktree. Set `CC_MCP_REPO_URL_HOSTS=github.com` to let tasks clone https repositories from those hosts. Tasks get `Read`, `Glob`, `Grep`, `Edit` and `Write` and nothing else unless you widen `CC_MCP_REPO_TOOLS`.
 
 ## Configuration
 
-Everything is a `CC_MCP_*` environment variable. The ones you will touch first:
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `CC_MCP_PUBLIC_URL` | unset | Public origin (for example https://cc.example.com). Adds its hostname to allowed hosts; required for OAuth. |
-| `CC_MCP_TRUST_PROXY` | false | Honour `CF-Connecting-IP` from a loopback peer (cloudflared). Set this behind a tunnel. |
-| `CC_MCP_MAX_CONCURRENT` | 2 | Tasks running at once; the rest queue. |
-| `CC_MCP_ALLOWED_ROOTS` | none | Directories path-based tasks may use. |
-| `CC_MCP_DEFAULT_MODEL` | opus | `opus`, `sonnet`, `haiku` or a full `claude-*` name. |
-| `CC_MCP_MAX_EFFORT` | high | Highest effort a client may request. |
-
-The full list is in [docs/configuration.md](docs/configuration.md).
-
-## Operating it
-
-- `cc-mcp doctor` checks Node, the Claude Code binary and version, authentication, directories, and common exposure mistakes. `--live` runs a one-line prompt against the real CLI.
-- State lives in `~/cc-mcp/data`: `audit.log` (JSONL), `state/auth.json` (hashed tokens), `tasks/<id>/` (status, transcript, session). Research output stays in `~/cc-mcp/research`.
-- Stop or restart the server freely: runners are detached, and the next start picks the tasks back up. A task whose runner died with the host is marked `failed` (`stop_reason: runner_lost`) and can be resumed with `send_message`.
-
-## Development
+Everything is an `CC_MCP_*` environment variable, and invalid values stop startup with a message naming the variable. A typical env file:
 
 ```sh
-npm ci
-npm run lint && npm run typecheck && npm test
+CC_MCP_PUBLIC_URL=https://cc.example.com
+CC_MCP_TRUST_PROXY=true
+CC_MCP_MAX_CONCURRENT=2                   # tasks at once; the rest queue
+CC_MCP_ALLOWED_ROOTS=/home/pi/projects    # optional: enables path tasks
+CC_MCP_DEFAULT_MODEL=opus
+CC_MCP_MAX_EFFORT=high
 ```
 
-Tests run against a fake `claude` binary, so they need no network or subscription. See [CONTRIBUTING.md](CONTRIBUTING.md).
+The full list is in [docs/configuration.md](docs/configuration.md). OAuth for clients that require it is covered in [docs/oauth.md](docs/oauth.md), and the moving parts in [docs/architecture.md](docs/architecture.md).
 
-## Security
+## Status
 
-Read [docs/security.md](docs/security.md) before putting this on the internet. Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
+Pre-1.0. The suite (`npm test`) runs against a fake `claude` binary, and CI covers Node 22 and 24. What has **not** been exercised yet: an authenticated Claude Code run through cc-mcp, a real Raspberry Pi behind a live Cloudflare Tunnel, and any particular MCP client (including Hark). Expect rough edges there and please open an issue.
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
-MIT © Arav Jain
+[MIT](LICENSE) © Arav Jain

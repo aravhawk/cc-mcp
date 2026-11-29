@@ -169,7 +169,7 @@ describe('public endpoint hardening', () => {
   });
 
   it('locks an IP out after repeated auth failures, even for a valid token', async () => {
-    srv = await startTestServer({ CC_MCP_AUTH_MAX_FAILURES: '3', CC_MCP_LOCKOUT_BASE_SECONDS: '60' });
+    srv = await startTestServer({ CC_MCP_AUTH_MAX_FAILURES: '3' });
     const good = await srv.token('hark');
     const bad = 'ccm_' + 'z'.repeat(43);
     expect([(await post(srv, bad)).status, (await post(srv, bad)).status, (await post(srv, bad)).status]).toEqual([401, 401, 401]);
@@ -188,6 +188,24 @@ describe('public endpoint hardening', () => {
     await post(srv, bad, { 'cf-connecting-ip': '203.0.113.2' });
     expect((await post(srv, good, { 'cf-connecting-ip': '203.0.113.3' })).status).toBe(429);
     expect(srv.auditLog().find((e) => e.event === 'auth_failure')?.ip).toBe('127.0.0.1');
+  });
+
+  it('warns once when a tunnel forwards client IPs but CC_MCP_TRUST_PROXY is off', async () => {
+    srv = await startTestServer();
+    for (let i = 0; i < 2; i += 1) await raw(srv.url, { path: '/healthz', headers: { 'cf-connecting-ip': '203.0.113.5' } });
+    const warnings = srv.logs.filter((l) => l.includes('CC_MCP_TRUST_PROXY'));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('lock out everyone');
+  });
+
+  it('stays quiet about it when the proxy is trusted or no header is present', async () => {
+    srv = await startTestServer({ CC_MCP_TRUST_PROXY: 'true' });
+    await raw(srv.url, { path: '/healthz', headers: { 'cf-connecting-ip': '203.0.113.5' } });
+    expect(srv.logs).toEqual([]);
+    const plain = await startTestServer();
+    await raw(plain.url, { path: '/healthz' });
+    expect(plain.logs).toEqual([]);
+    await plain.cleanup();
   });
 
   it('locks out by CF-Connecting-IP when the proxy is trusted', async () => {

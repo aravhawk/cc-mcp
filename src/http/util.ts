@@ -64,26 +64,29 @@ export function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
 }
 
-function normalizeIp(raw: string | undefined): string {
-  if (!raw) return 'unknown';
+function peerIp(req: IncomingMessage): string {
+  const raw = req.socket.remoteAddress ?? 'unknown';
   return raw.startsWith('::ffff:') ? raw.slice(7) : raw;
 }
 
-export function isLoopback(ip: string): boolean {
-  return ip === '127.0.0.1' || ip === '::1' || ip.startsWith('127.');
-}
+const isLoopback = (ip: string): boolean => ip === '::1' || ip.startsWith('127.');
 
 /**
- * Determines the client IP used for rate limiting and lockout. CF-Connecting-IP is honoured only when the
- * operator set CC_MCP_TRUST_PROXY and the TCP peer is loopback (cloudflared on the same host); otherwise a
- * remote caller could spoof the header to dodge lockout or lock out someone else.
+ * The client IP used for rate limiting and lockout. CF-Connecting-IP is honoured only when the operator set
+ * CC_MCP_TRUST_PROXY and the TCP peer is loopback (cloudflared on the same host); otherwise any caller could
+ * spoof the header to dodge a lockout or aim one at someone else.
  */
 export function clientIp(req: IncomingMessage, config: Pick<Config, 'trustProxy'>): string {
-  const peer = normalizeIp(req.socket.remoteAddress);
+  const peer = peerIp(req);
   if (!config.trustProxy || !isLoopback(peer)) return peer;
   const header = req.headers['cf-connecting-ip'];
   const value = (Array.isArray(header) ? header[0] : header)?.trim();
-  return value && isIP(value) ? normalizeIp(value) : peer;
+  return value && isIP(value) ? value : peer;
+}
+
+/** A loopback peer that forwards CF-Connecting-IP is cloudflared; seeing it with trustProxy off is a misconfiguration. */
+export function looksLikeTunnel(req: IncomingMessage): boolean {
+  return Boolean(req.headers['cf-connecting-ip']) && isLoopback(peerIp(req));
 }
 
 export function hostOf(req: IncomingMessage): string {

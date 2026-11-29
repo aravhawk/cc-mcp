@@ -126,7 +126,7 @@ describe('research mode and task lifecycle', () => {
 
   it('joins a running task and runs the message after the current turn', async () => {
     const { data: started } = await c.call('start_task', { prompt: 'SLEEP:600 long one' });
-    await waitFor(async () => (await c.call('get_task', { task_id: started.id })).data.state === 'running');
+    await waitFor(() => srv.claudeCalls().some((x) => x.prompt.includes('long one')));
     const sent = await c.call('send_message', { task_id: started.id, message: 'follow up please', mode: 'join' });
     expect(sent.data.action).toBe('queued_for_next_turn');
     const early = await c.call('send_message', { task_id: started.id, message: 'x', mode: 'resume' });

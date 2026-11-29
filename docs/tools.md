@@ -12,10 +12,10 @@ Task states: `queued`, `running`, `completed`, `failed`, `cancelled`, `timed_out
 | `name`, `tags` | Optional label (80 chars) and up to 10 tags of 1-32 characters from `A-Za-z0-9._:-`. |
 | `model` | Alias or full name allowed by `CC_MCP_ALLOWED_MODELS`. Default `opus`. |
 | `effort` | `low` to `max`, bounded by `CC_MCP_MAX_EFFORT` (default `high`). The tool schema only advertises allowed values. |
-| `max_minutes` | Wall-clock limit for one run. Default 30, ceiling `CC_MCP_MAX_MINUTES_CEILING`. A run is the initial start or one resume; interrupted turns share a run. |
+| `max_minutes` | Wall-clock limit for one run. Default `CC_MCP_DEFAULT_MINUTES` (30), ceiling `CC_MCP_MAX_MINUTES` (at least 240). A run is the initial start or one resume; interrupted turns share a run. |
 | `max_budget_usd` | Optional spend cap for the whole task, passed to Claude Code as `--max-budget-usd` (remaining budget on each turn). |
 | `path`, `isolation` | Work in an existing directory under an allowed root. `isolation: "worktree"` uses a throwaway git worktree. |
-| `repo_url` | Clone and work in a repository. Disabled unless enabled by the operator. |
+| `repo_url` | Clone and work in a repository. Disabled unless the operator sets `CC_MCP_REPO_URL_HOSTS`. |
 
 Returns the task view immediately (`state: "queued"` or `"running"`).
 

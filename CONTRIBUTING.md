@@ -1,16 +1,21 @@
 # Contributing
 
+Bug reports, fixes and small features are welcome. For anything larger, open an issue first so we can agree on the shape.
+
 ```sh
 npm ci
-npm run lint
-npm run typecheck
-npm test        # builds dist/ first, then runs vitest against a fake claude binary
+npm run lint && npm run typecheck
+npm test          # builds dist/, then runs vitest against a fake claude binary
 ```
 
-The test suite never calls the real Claude Code CLI: `tests/fixtures/fake-claude.mjs` emulates its stream-json output. When you change how cc-mcp invokes `claude`, check the new flags against `claude --help` for the version you target, and keep the prompt on stdin (never in argv).
+Use Node 22 or 24. CI runs both.
 
-Guidelines:
+## Ground rules
 
-- Security-sensitive changes (auth, workspace resolution, child environment) need a test for the failure path, not just the happy path.
-- Defaults stay deny-by-default. New capabilities are opt-in through a `CC_MCP_*` variable and are documented in `docs/configuration.md` and `docs/security.md`.
-- Never log or return a credential. Route anything user-visible through `safeError` / `redact`.
+- **Tests never call the real Claude Code CLI.** `tests/fixtures/fake-claude.mjs` emulates its stream-json output. If you change the flags cc-mcp passes, check them against `claude --help` for the version you target. The prompt stays on stdin.
+- **Deny by default.** A new capability is opt-in through a `CC_MCP_*` variable and is documented in [docs/configuration.md](docs/configuration.md) and [docs/security.md](docs/security.md). Prefer no new option over a new option.
+- **Security-sensitive changes** (auth, workspace resolution, the child environment) need a test for the failure path as well as the happy path.
+- **Never log or return a credential.** Route user-visible errors through `safeError` and log lines through the redactor. Build secret-shaped strings in tests at runtime instead of committing literals, because secret scanners read the diff.
+- Keep modules small and comments for the *why*. The layout is described in [docs/architecture.md](docs/architecture.md).
+
+Commits follow the existing style (`feat:`, `fix:`, `docs:`, `test:`). Describe the behaviour change in the pull request, and update [CHANGELOG.md](CHANGELOG.md) for anything a user would notice.

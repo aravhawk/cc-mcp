@@ -17,5 +17,3 @@ export function createLogger(level: LogLevel, sink: (line: string) => void = (l)
   };
   return { debug: emit('debug'), info: emit('info'), warn: emit('warn'), error: emit('error') };
 }
-
-export const silentLogger: Logger = createLogger('silent');

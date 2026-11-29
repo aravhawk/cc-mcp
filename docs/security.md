@@ -28,7 +28,7 @@ Internet ─▶ Cloudflare ─▶ [cloudflared] ─loopback─▶ cc-mcp HTTP �
 
 1. **HTTP boundary.** Host/Origin checks, per-IP limits and lockout, bearer or OAuth authentication, body cap.
 2. **Authorization boundary.** Every task has an owner (the token label). Tools resolve a task id only for its owner (`CC_MCP_SHARED_TASKS` off), workspaces are resolved against allowed roots, and request values are validated before they reach a process.
-3. **Process boundary.** Runners and Claude Code get an allowlisted environment, a fixed set of tools, no MCP servers, and a permission mode that cannot be bypassed.
+3. **Process boundary.** Runners and Claude Code get an allowlisted environment, a fixed set of tools, no MCP servers, and a fixed permission mode (`acceptEdits`).
 
 ## Threats and mitigations
 
@@ -41,11 +41,11 @@ Internet ─▶ Cloudflare ─▶ [cloudflared] ─loopback─▶ cc-mcp HTTP �
 | T5 | Token or secret disclosure through logs and errors | Tokens never appear in the audit log (labels and ids only); all log lines, errors and captured stderr pass through a redactor for token formats, `Bearer` values, OAuth fields and known env secrets; unexpected errors become "internal error". | `auth.test.ts`, `unit.test.ts`, `research.test.ts` |
 | T6 | DNS rebinding or cross-site requests from a browser | Host allowlist (421), Origin allowlist (403, no CORS headers are ever sent), tokens only in the `Authorization` header. | `auth.test.ts` |
 | T7 | Oversized or slow requests | 1 MiB body cap (413, checked on `Content-Length` and while streaming), request and header timeouts, limited header size, per-IP and per-token rate limits, bounded in-memory state. | `auth.test.ts`, `unit.test.ts` |
-| T8 | Resource exhaustion through tasks | `max_concurrent` (default 2) and a bounded queue (default 20), per-run `max_minutes`, optional budget, bounded prompt size and pending messages. | `runner.test.ts` |
+| T8 | Resource exhaustion through tasks | `CC_MCP_MAX_CONCURRENT` (default 2) and a bounded queue (default 20), per-run `max_minutes`, optional budget, bounded prompt size and pending messages. | `runner.test.ts` |
 | T9 | Path traversal or symlink escape to other directories | Path tasks are off unless `CC_MCP_ALLOWED_ROOTS` is set; paths must be absolute and, after resolving symlinks, inside a root. Research tasks run in a directory cc-mcp creates. Task ids are validated before they touch the filesystem. | `unit.test.ts`, `runner.test.ts` |
-| T10 | SSRF or argument injection through `repo_url` | Off by default. When on: https only, no credentials, port, query or fragment, host allowlist, strict `owner/repo` path, and `git clone` is run with the https protocol only and without a shell. | `unit.test.ts` |
+| T10 | SSRF or argument injection through `repo_url` | Off until `CC_MCP_REPO_URL_HOSTS` is set. When on: https only, no credentials, port, query or fragment, host allowlist, strict `owner/repo` path, and `git clone` is run with the https protocol only and without a shell. | `unit.test.ts` |
 | T11 | Argument or command injection into `claude` | Child processes are started with an argument array (no shell). The model is validated against a pattern and allowlist; effort and numbers are enums or bounded numbers; the prompt travels on stdin. | `unit.test.ts`, `research.test.ts` |
-| T12 | Escalating Claude's capabilities | `--tools` limits the tools that exist, `--allowedTools` pre-approves them, no `Bash` by default, `bypassPermissions` is rejected at startup, `--dangerously-skip-permissions` is never used, tasks run with `--strict-mcp-config`. | `research.test.ts`, `unit.test.ts` |
+| T12 | Escalating Claude's capabilities | `--tools` limits the tools that exist, `--allowedTools` pre-approves them, no `Bash` by default, the permission mode is fixed to `acceptEdits` and not configurable, `--dangerously-skip-permissions` is never used, tasks run with `--strict-mcp-config`. | `research.test.ts`, `unit.test.ts` |
 | T13 | Leaking server secrets to tasks | The child environment is an allowlist; `CC_MCP_*` and `ANTHROPIC_API_KEY` are never passed unless named in `CC_MCP_PASS_ENV`. | `runner.test.ts` |
 | T14 | One client reading another's tasks | Ownership checks on every task tool; other owners get "task not found". | `research.test.ts` |
 | T15 | OAuth abuse (open registration, code interception, token replay, phishing) | Off by default. PKCE S256 required; exact redirect URI match; https or localhost redirects only; single-use 60-second codes; rotating refresh tokens with reuse detection that revokes the grant; consent only through `cc-mcp pair` on the host; capped clients and pending requests; the pairing page has a strict CSP, no framing and escapes all client-supplied text. | `oauth.test.ts` |
@@ -59,7 +59,7 @@ Internet ─▶ Cloudflare ─▶ [cloudflared] ─loopback─▶ cc-mcp HTTP �
 - **User-level Claude settings.** Claude Code still reads your user settings and `CLAUDE.md` (hooks, memory, permissions). Keep those tidy on a shared box, or give cc-mcp its own `CLAUDE_CONFIG_DIR`.
 - **A token is a bearer secret.** Anyone who has it can use it until it is revoked or expires. Prefer expiry (`--expires 90d`) and rotate.
 - **Logical, not cryptographic, isolation between clients.** Tokens separate task visibility by label. They are not separate security domains.
-- **Lockout can be used against you** if `CC_MCP_TRUST_PROXY` is misconfigured: all traffic then shares one address. `cc-mcp doctor` warns about this.
+- **Lockout can be used against you** if `CC_MCP_TRUST_PROXY` is missing behind a tunnel: all traffic then shares the address 127.0.0.1, so five bad guesses lock out your own client. `cc-mcp doctor` and the server log both warn about this.
 - **In-memory limiter state** resets when the server restarts. Cloudflare rate limiting rules complement it.
 - **No built-in TLS.** cc-mcp speaks plain HTTP on loopback and relies on the tunnel (or a reverse proxy) for TLS. Do not bind it to a public interface.
 - **Subscription terms.** Check Anthropic's current terms for automated or remote use of your plan; cc-mcp does not enforce them.
@@ -70,6 +70,6 @@ Internet ─▶ Cloudflare ─▶ [cloudflared] ─loopback─▶ cc-mcp HTTP �
 - [ ] `CC_MCP_PUBLIC_URL` and `CC_MCP_TRUST_PROXY=true` are set; `cc-mcp doctor` shows no warnings you did not choose.
 - [ ] One token per client, with an expiry; old tokens revoked.
 - [ ] `CC_MCP_ALLOWED_ROOTS` unset, or pointing at specific project directories (never `/` or your home directory).
-- [ ] `CC_MCP_ALLOW_REPO_URL` and `CC_MCP_OAUTH` off unless you need them.
+- [ ] `CC_MCP_REPO_URL_HOSTS` empty and `CC_MCP_OAUTH` off unless you need them.
 - [ ] `KillMode=process` in the systemd unit so task runners survive restarts.
 - [ ] The env file is mode 600; the audit log is reviewed occasionally (`jq 'select(.event=="auth_failure")' ~/cc-mcp/data/audit.log`).

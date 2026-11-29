@@ -6,6 +6,12 @@ import { createInterface } from 'node:readline';
 import { ensureDir, readJson, updateJson, writeJsonAtomic } from '../util/fs.js';
 import type { InboxMessage, StoredEvent, TaskMeta, TaskStatus } from './types.js';
 
+export function newTaskId(now = Date.now()): string {
+  return `t_${now.toString(36).padStart(9, '0')}${randomBytes(3).toString('hex')}`;
+}
+
+const TASK_ID = /^t_[a-z0-9]{10,}$/;
+
 export class TaskStore {
   readonly tasksDir: string;
 
@@ -14,7 +20,7 @@ export class TaskStore {
   }
 
   dir(id: string): string {
-    if (!/^t_[a-z0-9]{10,}$/.test(id)) throw new Error('invalid task id');
+    if (!TASK_ID.test(id)) throw new Error('invalid task id');
     return join(this.tasksDir, id);
   }
 
@@ -31,10 +37,6 @@ export class TaskStore {
     await writeJsonAtomic(this.file(meta.id, 'meta.json'), meta);
     await writeJsonAtomic(this.file(meta.id, 'status.json'), status);
     await this.pushInbox(meta.id, firstMessage);
-  }
-
-  async exists(id: string): Promise<boolean> {
-    return (await readJson<TaskMeta>(this.file(id, 'meta.json'))) !== undefined;
   }
 
   getMeta(id: string): Promise<TaskMeta | undefined> {
@@ -65,10 +67,18 @@ export class TaskStore {
   async listIds(): Promise<string[]> {
     try {
       const names = await readdir(this.tasksDir);
-      return names.filter((n) => /^t_[a-z0-9]{10,}$/.test(n)).sort().reverse();
+      return names.filter((n) => TASK_ID.test(n)).sort().reverse();
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw err;
+    }
+  }
+
+  /** Newest-first tasks that have both files readable. */
+  async *entries(limit: number): AsyncGenerator<{ meta: TaskMeta; status: TaskStatus }> {
+    for (const id of (await this.listIds()).slice(0, limit)) {
+      const [meta, status] = await Promise.all([this.getMeta(id), this.getStatus(id)]);
+      if (meta && status) yield { meta, status };
     }
   }
 

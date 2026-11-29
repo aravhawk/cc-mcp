@@ -22,8 +22,6 @@ export interface Audit {
   log(event: string, fields?: AuditFields): void;
 }
 
-export const noopAudit: Audit = { log: () => undefined };
-
 /** Append-only JSONL audit trail. It records who did what, never credential values. */
 export class AuditLog implements Audit {
   private writes = 0;

@@ -9,7 +9,7 @@ import type { Logger } from '../log.js';
 import { createMcpServer } from '../mcp/tools.js';
 import { safeError } from '../redact.js';
 import type { TaskManager } from '../tasks/manager.js';
-import { BodyTooLargeError, clientIp, hostOf, readBody, sendJson } from './util.js';
+import { BodyTooLargeError, clientIp, hostOf, looksLikeTunnel, readBody, sendJson } from './util.js';
 
 export interface AppDeps {
   config: Config;
@@ -37,10 +37,11 @@ export function createApp(deps: AppDeps): App {
   const tokenLimiter = new SlidingWindowLimiter(config.rateLimitPerMinute, 60_000);
   const lockout = new LockoutTracker({
     maxFailures: config.authMaxFailures,
-    baseMs: config.lockoutBaseSeconds * 1000,
-    maxMs: config.lockoutMaxSeconds * 1000,
+    baseMs: 60_000,
+    maxMs: 3_600_000,
   });
   const auditSeen = new Map<string, number>();
+  let warnedTunnel = false;
 
   const auditThrottled = (key: string, event: string, fields: Record<string, unknown>): void => {
     const now = Date.now();
@@ -126,7 +127,7 @@ export function createApp(deps: AppDeps): App {
 
     const abort = new AbortController();
     res.on('close', () => abort.abort());
-    const server = createMcpServer({ config, manager, log, principal: { tokenId: principal.tokenId, label: principal.label }, signal: abort.signal });
+    const server = createMcpServer({ config, manager, log, principal, signal: abort.signal });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {
       void transport.close();
@@ -140,6 +141,10 @@ export function createApp(deps: AppDeps): App {
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
     const ip = clientIp(req, config);
+    if (!config.trustProxy && !warnedTunnel && looksLikeTunnel(req)) {
+      warnedTunnel = true;
+      log.warn('requests are arriving through a tunnel (CF-Connecting-IP from a loopback peer) but CC_MCP_TRUST_PROXY is not set: every client shares one IP for rate limiting and lockout, so one attacker can lock out everyone. Set CC_MCP_TRUST_PROXY=true.');
+    }
     const url = new URL(req.url ?? '/', 'http://internal');
 
     if (!config.allowedHosts.includes(hostOf(req))) {
@@ -169,7 +174,7 @@ export function createApp(deps: AppDeps): App {
       else res.destroy();
     });
   });
-  server.requestTimeout = config.requestTimeoutSeconds * 1000;
+  server.requestTimeout = 30_000;
   server.headersTimeout = Math.min(15_000, server.requestTimeout);
   server.keepAliveTimeout = 5_000;
   server.timeout = (config.maxWaitSeconds + 30) * 1000;
