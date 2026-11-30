@@ -27,9 +27,9 @@ npm ci && npm run build && npm link      # provides the cc-mcp command
 cc-mcp setup --public-url https://cc.example.com
 ```
 
-`cc-mcp setup` checks that Claude Code is signed in, writes the config, creates your first token (shown once), installs the background service, and prints the Cloudflare Tunnel commands for your hostname. Rerun it any time; it skips what exists. [Walkthrough](docs/deploy-pi.md).
+`cc-mcp setup` checks that Claude Code is signed in, asks which port to listen on (it suggests 8787, or the next free port if that is taken, and Enter accepts it; `--port <n>` skips the question), writes the config, creates your first token (shown once), installs the background service, and prints the Cloudflare Tunnel commands for your hostname. Rerun it any time; it skips what exists. [Walkthrough](docs/deploy-pi.md).
 
-Point cloudflared at `http://127.0.0.1:8787` ([example config](deploy/cloudflared-config.yml)), then add this to your MCP client:
+Point cloudflared at `http://127.0.0.1:<port>`, the port setup printed (8787 unless it chose another) ([example config](deploy/cloudflared-config.yml)), then add this to your MCP client:
 
 | | |
 | --- | --- |

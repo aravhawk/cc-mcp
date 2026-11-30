@@ -164,7 +164,7 @@ async function checkService(config: Config, backend: ServiceBackend, add: Add): 
   const status = await backend.status().catch(() => undefined);
   if (!status?.installed) return add('service', 'warn', 'not installed: run "cc-mcp service install" (or "cc-mcp setup") so it starts at boot');
   if (!status.active) return add('service', 'fail', 'installed but not running: see "cc-mcp service logs"');
-  if (!(await isHealthy(config))) return add('service', 'fail', `running (pid ${status.pid}) but /healthz is not answering: see "cc-mcp service logs"`);
+  if (!(await isHealthy(config))) return add('service', 'fail', `running (pid ${status.pid}) but /healthz is not answering on ${config.host}:${config.port}: see "cc-mcp service logs"`);
   if (status.linger === false) return add('service', 'warn', 'running, but without linger it stops at logout and will not start at boot: sudo loginctl enable-linger $USER');
   add('service', 'ok', `${status.manager}, running${status.pid ? `, pid ${status.pid}` : ''}, starts at boot`);
 }

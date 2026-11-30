@@ -55,7 +55,7 @@ describe('cc-mcp setup input validation', () => {
     const m = machine();
     m.answers.push('cc.aravhawk.com');
     await runSetup({ installService: false, yes: false, label: 'hark' }, m.deps);
-    expect(envText(m)).toBe('CC_MCP_PUBLIC_URL=https://cc.aravhawk.com\nCC_MCP_TRUST_PROXY=true\n');
+    expect(envText(m)).toBe(`CC_MCP_PUBLIC_URL=https://cc.aravhawk.com\nCC_MCP_TRUST_PROXY=true\nCC_MCP_PORT=${healthPort}\n`);
     expect(m.lines.join('\n')).toContain('using https://cc.aravhawk.com');
   });
 
@@ -74,8 +74,8 @@ describe('cc-mcp setup input validation', () => {
     const m = machine();
     m.answers.push('nonsense with spaces', '');
     await runSetup({ installService: false, yes: false, label: 'hark' }, m.deps);
-    expect(envText(m)).toBe('');
-    expect(m.lines.join('\n')).toContain('local only');
+    expect(envText(m)).toBe(`CC_MCP_PORT=${healthPort}\n`);
+    expect(m.lines.join('\n')).toContain('Cloudflare Tunnel\n  skipped: no public URL');
   });
 
   it('rejects bad flags before writing or creating anything', async () => {
@@ -89,7 +89,7 @@ describe('cc-mcp setup input validation', () => {
 
   it('re-prompts for a token name that the store would refuse', async () => {
     const m = machine();
-    m.answers.push('', 'my/laptop', 'my laptop');
+    m.answers.push('', '', 'my/laptop', 'my laptop');
     await runSetup({ installService: false, yes: false }, m.deps);
     expect(m.lines.join('\n')).toContain('use 1-64 characters');
     expect((await new AuthStore(loadConfig(m.env).dataDir).list())[0]!.label).toBe('my laptop');
@@ -118,7 +118,7 @@ describe('cc-mcp setup with a broken env file', () => {
     expect(text).toContain('Your configuration has a problem');
     expect(text).toContain('CC_MCP_PUBLIC_URL: use https://cc.example.com');
     expect(text).toContain('fixed CC_MCP_PUBLIC_URL');
-    expect(readFileSync(m.env.CC_MCP_ENV_FILE!, 'utf8')).toBe('# mine\nCC_MCP_PUBLIC_URL=https://cc.aravhawk.com\nCC_MCP_MAX_CONCURRENT=3\nCC_MCP_TRUST_PROXY=true\n');
+    expect(readFileSync(m.env.CC_MCP_ENV_FILE!, 'utf8')).toBe(`# mine\nCC_MCP_PUBLIC_URL=https://cc.aravhawk.com\nCC_MCP_MAX_CONCURRENT=3\nCC_MCP_TRUST_PROXY=true\nCC_MCP_PORT=${healthPort}\n`);
   });
 
   it('keeps asking while the replacement is still invalid, and a blank answer removes the line', async () => {
@@ -140,7 +140,7 @@ describe('cc-mcp setup with a broken env file', () => {
   it('--public-url replaces a bad saved address even without a terminal', async () => {
     const m = broken('CC_MCP_PUBLIC_URL=http://cc.example.com\n');
     expect(await runSetup({ installService: false, yes: true, label: 'hark', publicUrl: 'cc.aravhawk.com' }, m.deps)).toBe(true);
-    expect(readFileSync(m.env.CC_MCP_ENV_FILE!, 'utf8')).toBe('CC_MCP_PUBLIC_URL=https://cc.aravhawk.com\nCC_MCP_TRUST_PROXY=true\n');
+    expect(readFileSync(m.env.CC_MCP_ENV_FILE!, 'utf8')).toBe(`CC_MCP_PUBLIC_URL=https://cc.aravhawk.com\nCC_MCP_TRUST_PROXY=true\nCC_MCP_PORT=${healthPort}\n`);
   });
 
   it('a bad value that comes from the real environment is reported as such, not rewritten into the file', async () => {
@@ -155,7 +155,7 @@ describe('cc-mcp setup', () => {
     const ok = await runSetup({ publicUrl: 'https://cc.example.com', label: 'hark', installService: true, yes: true }, m.deps);
     const text = m.lines.join('\n');
 
-    expect(readFileSync(m.env.CC_MCP_ENV_FILE!, 'utf8')).toBe('CC_MCP_PUBLIC_URL=https://cc.example.com\nCC_MCP_TRUST_PROXY=true\n');
+    expect(readFileSync(m.env.CC_MCP_ENV_FILE!, 'utf8')).toBe(`CC_MCP_PUBLIC_URL=https://cc.example.com\nCC_MCP_TRUST_PROXY=true\nCC_MCP_PORT=${healthPort}\n`);
     expect(statSync(m.env.CC_MCP_ENV_FILE!).mode & 0o777).toBe(0o600);
     const config = loadConfig(m.env);
     const tokens = await new AuthStore(config.dataDir).list();
@@ -193,7 +193,7 @@ describe('cc-mcp setup', () => {
 
   it('asks interactively for the public URL and token name', async () => {
     const m = machine();
-    m.answers.push('https://tunnel.example.org', 'laptop');
+    m.answers.push('https://tunnel.example.org', '', 'laptop');
     await runSetup({ installService: false, yes: false }, m.deps);
     expect(readFileSync(m.env.CC_MCP_ENV_FILE!, 'utf8')).toContain('CC_MCP_PUBLIC_URL=https://tunnel.example.org');
     expect((await new AuthStore(loadConfig(m.env).dataDir).list())[0]!.label).toBe('laptop');
@@ -204,7 +204,7 @@ describe('cc-mcp setup and what the service will see', () => {
   it('writes the public address to the file even when this shell already exports it', async () => {
     const m = machine({ CC_MCP_PUBLIC_URL: 'https://cc.example.com', CC_MCP_TRUST_PROXY: 'true' });
     await runSetup({ installService: false, yes: true, label: 'hark' }, m.deps);
-    expect(readFileSync(m.env.CC_MCP_ENV_FILE!, 'utf8')).toBe('CC_MCP_PUBLIC_URL=https://cc.example.com\nCC_MCP_TRUST_PROXY=true\n');
+    expect(readFileSync(m.env.CC_MCP_ENV_FILE!, 'utf8')).toBe(`CC_MCP_PUBLIC_URL=https://cc.example.com\nCC_MCP_TRUST_PROXY=true\nCC_MCP_PORT=${healthPort}\n`);
   });
 
   it('offers to save a Claude token that only this shell has, so the service can authenticate', async () => {
@@ -241,5 +241,81 @@ describe('cc-mcp setup and what the service will see', () => {
     await runSetup({ installService: false, yes: true }, m.deps);
     expect(m.lines.join('\n')).toContain('OAuth is on');
     expect(await new AuthStore(loadConfig(m.env).dataDir).list()).toEqual([]);
+  });
+});
+
+describe('cc-mcp setup port', () => {
+  const taken = (...busy: number[]) => async (port: number) => (busy.includes(port) ? { ok: false as const, reason: `port ${port} is already in use on 127.0.0.1` } : { ok: true as const });
+  const noPortEnv = (extra: Record<string, string> = {}) => {
+    const m = machine(extra);
+    if (!extra.CC_MCP_PORT) delete m.env.CC_MCP_PORT;
+    return m;
+  };
+
+  it('suggests the default when it is free, so Enter accepts it, and keeps it out of the file', async () => {
+    const m = noPortEnv();
+    const asked: string[] = [];
+    m.deps.prompt = { ask: async (q, fallback = '') => (asked.push(`${q} [${fallback}]`), fallback) };
+    await runSetup({ installService: false, yes: false, label: 'hark' }, { ...m.deps, checkPort: taken() });
+    expect(asked.find((q) => q.startsWith('Port'))).toMatch(/\[8787\]$/);
+    expect(envText(m)).toBe('');
+  });
+
+  it('suggests the next free port when the default is taken, and saves what is accepted', async () => {
+    const m = noPortEnv();
+    m.backend.status = async () => ({ manager: 'systemd', definition: 'unit', installed: false, active: false, enabled: false });
+    const asked: string[] = [];
+    m.deps.prompt = { ask: async (q, fallback = '') => (asked.push(`${q} [${fallback}]`), fallback) };
+    await runSetup({ installService: false, yes: false, label: 'hark' }, { ...m.deps, checkPort: taken(8787, 8788) });
+    expect(asked.find((q) => q.startsWith('Port'))).toMatch(/\[8789\]$/);
+    expect(m.lines.join('\n')).toContain('port 8787 is taken on this machine; suggesting 8789');
+    expect(envText(m)).toBe('CC_MCP_PORT=8789\n');
+  });
+
+  it('re-prompts for a port that is out of range, not a number or in use', async () => {
+    const m = noPortEnv();
+    m.answers.push('', '99999', 'abc', '9000', '9001');
+    await runSetup({ installService: false, yes: false, label: 'hark' }, { ...m.deps, checkPort: taken(9000) });
+    const text = m.lines.join('\n');
+    expect(text.match(/a port is a whole number from 1 to 65535/g)).toHaveLength(2);
+    expect(text).toContain('port 9000 is already in use on 127.0.0.1');
+    expect(envText(m)).toBe('CC_MCP_PORT=9001\n');
+  });
+
+  it('makes the service check, the tunnel instructions and the config use the chosen port', async () => {
+    const m = noPortEnv();
+    m.answers.push('cc.example.com', '9123');
+    await runSetup({ installService: true, yes: false, label: 'hark' }, { ...m.deps, checkPort: taken() });
+    const text = m.lines.join('\n');
+    expect(text).toContain('# ingress: cc.example.com -> http://127.0.0.1:9123');
+    expect(readFileSync(m.env.CC_MCP_ENV_FILE!, 'utf8')).toContain('CC_MCP_PORT=9123\n');
+    expect(loadConfig(m.env).port).toBe(9123);
+    expect(text).toMatch(/9123/);
+  });
+
+  it('--port skips the question, and a bad or busy one stops before anything is written', async () => {
+    const m = noPortEnv();
+    await runSetup({ installService: false, yes: true, label: 'hark', port: '9200' }, { ...m.deps, checkPort: taken() });
+    expect(envText(m)).toBe('CC_MCP_PORT=9200\n');
+    const bad = noPortEnv();
+    await expect(runSetup({ installService: false, yes: true, label: 'hark', port: '70000' }, { ...bad.deps, checkPort: taken() })).rejects.toThrow(/--port: a port is a whole number/);
+    await expect(runSetup({ installService: false, yes: true, label: 'hark', port: '9200' }, { ...bad.deps, checkPort: taken(9200) })).rejects.toThrow(/--port: port 9200 is already in use/);
+    expect(envText(bad)).toBe('');
+  });
+
+  it('without a terminal it moves off a taken default instead of failing', async () => {
+    const m = noPortEnv();
+    m.backend.status = async () => ({ manager: 'systemd', definition: 'unit', installed: false, active: false, enabled: false });
+    await runSetup({ installService: false, yes: true, label: 'hark' }, { ...m.deps, checkPort: taken(8787) });
+    expect(envText(m)).toBe('CC_MCP_PORT=8788\n');
+  });
+
+  it('keeps the port its own running service already holds', async () => {
+    const m = noPortEnv({ CC_MCP_PORT: '9300' });
+    const asked: string[] = [];
+    m.deps.prompt = { ask: async (q, fallback = '') => (asked.push(`${q} [${fallback}]`), fallback) };
+    await runSetup({ installService: false, yes: false, label: 'hark' }, { ...m.deps, checkPort: taken(9300) });
+    expect(asked.find((q) => q.startsWith('Port'))).toMatch(/\[9300\]$/);
+    expect(envText(m)).toBe('CC_MCP_PORT=9300\n');
   });
 });

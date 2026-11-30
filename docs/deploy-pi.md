@@ -50,7 +50,7 @@ sudo systemctl enable --now cloudflared
 curl -s https://cc.example.com/healthz     # {"status":"ok"}
 ```
 
-- The ingress rule points at `http://127.0.0.1:8787`. Never point it at a LAN address.
+- The ingress rule points at `http://127.0.0.1:<port>`, the port `cc-mcp setup` chose (8787 by default; `cc-mcp doctor` shows it under "bind address"). Never point it at a LAN address.
 - Cloudflare drops idle origin requests after about 100 seconds, which is why `wait_task` and `ask` block for at most 90 (`CC_MCP_MAX_WAIT_SECONDS`). Clients call `wait_task` again.
 - Optional: a Cloudflare rate-limiting rule on `/mcp` and `/token`. cc-mcp's own limiter does not depend on it.
 
