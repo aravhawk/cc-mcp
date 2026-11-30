@@ -21,7 +21,7 @@ export interface InstalledService {
  */
 export async function installService(config: Config, backend: ServiceBackend = systemBackend(), healthTimeoutMs = 20_000): Promise<InstalledService> {
   const root = packageRoot();
-  if (!existsSync(join(root, 'dist', 'cli.js'))) throw new UserError('dist/cli.js not found: run "npm run build" in the checkout first');
+  if (!existsSync(join(root, 'dist', 'cli.js'))) throw new UserError('dist/cli.js not found: run "pnpm build" in the checkout first');
   const paths = appPaths(config.home);
   const install = await detectInstall(root, systemExec);
   await pointCurrent(paths, root);

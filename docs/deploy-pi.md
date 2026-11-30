@@ -17,8 +17,10 @@ claude login        # or, on a headless box: claude setup-token elsewhere, then 
 ## 2. Install and run setup
 
 ```sh
-git clone https://github.com/aravhawk/cc-mcp && cd cc-mcp
-npm ci && npm run build && npm link
+npm i -g cc-mcp
+# or from source: corepack enable, then
+#   git clone https://github.com/aravhawk/cc-mcp && cd cc-mcp
+#   pnpm install --frozen-lockfile && pnpm build && pnpm link --global
 cc-mcp setup --public-url https://cc.example.com
 ```
 

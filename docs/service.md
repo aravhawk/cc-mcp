@@ -16,7 +16,7 @@
 
 **macOS (launchd agent).** `~/Library/LaunchAgents/io.github.aravhawk.cc-mcp.plist` with `RunAtLoad`, `KeepAlive` on failure and `AbandonProcessGroup` (launchd's `KillMode=process`). Logs go to `~/Library/Logs/cc-mcp/cc-mcp.log`. launchd starts user agents at login, so a Mac that boots unattended needs automatic login.
 
-Both run `<CC_MCP_HOME>/app/current/dist/cli.js serve`, where `current` is a symlink to the code that was installed. The unit never changes; [updates](updates.md) just move the link. The unit captures your `PATH` at install time so it finds the same `claude`, `git` and `npm` you do.
+Both run `<CC_MCP_HOME>/app/current/dist/cli.js serve`, where `current` is a symlink to the code that was installed. The unit never changes; [updates](updates.md) just move the link. The unit captures your `PATH` at install time so it finds the same `claude`, `git` and (for from-source installs) `pnpm` you do.
 
 ## Configuration
 
