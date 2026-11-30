@@ -1,6 +1,6 @@
 {
   "name": "cc-mcp",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Self-hosted MCP server that runs Claude Code as an async task runner for remote agents",
   "license": "MIT",
   "author": "Arav Jain <aravhawk>",

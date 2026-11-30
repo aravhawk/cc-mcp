@@ -5,7 +5,7 @@ Under the service, cc-mcp checks for a newer release two minutes after it starts
 ```sh
 cc-mcp update --check       # running version, latest release, policy, and what would happen
 cc-mcp update               # apply the next update now
-cc-mcp update --to 0.3.1    # a specific x.y.z version (also how you go back)
+cc-mcp update --to 1.0.0    # a specific x.y.z version (also how you go back; 1.0.0 is the first stable release)
 ```
 
 ## How an update runs

@@ -14,6 +14,6 @@ Out of scope: bugs in Claude Code, the MCP SDK or Cloudflare, and the consequenc
 
 ## Supported versions
 
-The latest release, while the project is pre-1.0.
+The latest release.
 
 The threat model and an operator checklist are in [docs/security.md](docs/security.md).
