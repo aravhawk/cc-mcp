@@ -51,6 +51,27 @@ if (prompt.includes('USAGE_LIMIT')) {
   out({ type: 'result', subtype: 'success', is_error: true, result: 'Claude AI usage limit reached|1767225600', session_id: session, total_cost_usd: 0, num_turns: 0 });
   process.exit(1);
 }
+const limitText = {
+  LIMIT_5H: "You've hit your 5-hour limit · resets 10:20pm (America/Chicago)",
+  LIMIT_WEEKLY: 'You\u2019ve hit your weekly limit · resets Dec 3, 10:20pm (America/Chicago)',
+}[/LIMIT_(?:5H|WEEKLY)/.exec(prompt)?.[0] ?? ''];
+if (limitText) {
+  out({ type: 'result', subtype: 'success', is_error: true, terminal_reason: 'api_error', result: limitText, session_id: session, total_cost_usd: 0, num_turns: 1 });
+  process.exit(1);
+}
+if (prompt.includes('LIMIT_STRUCTURED')) {
+  out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1798000000, rateLimitType: 'seven_day', isUsingOverage: false }, session_id: session });
+  out({
+    type: 'assistant',
+    session_id: session,
+    error: 'rate_limit',
+    api_error: 'usage_limit_reached',
+    is_api_error_message: true,
+    message: { role: 'assistant', content: [{ type: 'text', text: 'Request refused.' }] },
+  });
+  out({ type: 'result', subtype: 'success', is_error: true, terminal_reason: 'api_error', result: 'Request refused.', session_id: session, total_cost_usd: 0, num_turns: 1 });
+  process.exit(1);
+}
 if (prompt.includes('FAIL')) {
   out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'boom: simulated failure', session_id: session, total_cost_usd: 0.01, num_turns: 1 });
   process.exit(1);

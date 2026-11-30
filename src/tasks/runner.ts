@@ -8,17 +8,11 @@ import { killGroup } from '../util/process.js';
 import { buildClaudeArgs } from './claude.js';
 import { EventLog } from './eventlog.js';
 import { TaskStore } from './store.js';
-import type { TaskMeta, TaskState } from './types.js';
+import type { TaskMeta, TaskState, UsageLimit } from './types.js';
+import { detectUsageLimit, structuredLimit, type StructuredLimit } from './usage-limit.js';
 
 const execFileAsync = promisify(execFile);
 const MAX_STDERR_LOG_BYTES = 1_000_000;
-const USAGE_LIMIT = /usage limit|hit your (?:\w+ )?limit/i;
-
-/** Subscription limits fail a turn, not the task for good: say so, with the reset time when Claude Code gives one. */
-function usageLimitError(reason: string): string {
-  const text = reason.replace(/\|(\d{10})\b/, (_, epoch: string) => ` (resets ${new Date(Number(epoch) * 1000).toISOString()})`);
-  return `${text}. The session is kept: resume it with send_message once the limit resets.`;
-}
 
 export interface RunnerOptions {
   taskDir: string;
@@ -41,6 +35,7 @@ interface TurnResult {
   result?: string;
   error?: string;
   stopReason?: string;
+  usageLimit?: UsageLimit;
 }
 
 function assistantText(event: Record<string, unknown>): string {
@@ -100,7 +95,7 @@ class TaskRunner {
       s.state = 'running';
       s.runnerPid = process.pid;
       s.startedAt = s.heartbeatAt = new Date().toISOString();
-      for (const key of ['finishedAt', 'error', 'stopReason', 'result'] as const) delete s[key];
+      for (const key of ['finishedAt', 'error', 'stopReason', 'usageLimit', 'result'] as const) delete s[key];
     });
     const heartbeat = setInterval(() => {
       this.store
@@ -152,7 +147,7 @@ class TaskRunner {
       if (dropped) this.log.marker('messages_dropped', { count: dropped });
       if (turn.outcome === 'cancelled') return this.finish('cancelled');
       if (turn.outcome === 'timed_out') return this.finish('timed_out', { error: `exceeded max_minutes (${this.meta.maxMinutes})` });
-      return this.finish('failed', { error: turn.error, stopReason: turn.stopReason });
+      return this.finish('failed', { error: turn.error, stopReason: turn.stopReason, usageLimit: turn.usageLimit });
     }
   }
 
@@ -170,12 +165,13 @@ class TaskRunner {
     delete s.claudePid;
   }
 
-  private async finish(state: TaskState, extra: { error?: string; stopReason?: string } = {}): Promise<void> {
+  private async finish(state: TaskState, extra: { error?: string; stopReason?: string; usageLimit?: UsageLimit } = {}): Promise<void> {
     await this.log.flush();
     await this.store.updateStatus(this.id, async (s) => {
       this.markFinished(s, state);
       if (extra.error) s.error = redact(extra.error);
       if (extra.stopReason) s.stopReason = extra.stopReason;
+      if (extra.usageLimit) s.usageLimit = extra.usageLimit;
       await this.store.removeInbox(this.id, (await this.store.readInbox(this.id)).map((m) => m.name));
     });
   }
@@ -205,6 +201,8 @@ class TaskRunner {
 
     let lastResult: ResultEvent | undefined;
     let lastText = '';
+    let apiErrorText = '';
+    let refusal: StructuredLimit | undefined;
     let sawSession = false;
     let spawnError: string | undefined;
     let stderrTail = '';
@@ -253,7 +251,12 @@ class TaskRunner {
           sawSession = true;
           this.store.updateStatus(this.id, (s) => void (s.sessionEstablished = true)).catch(() => undefined);
         }
-        if (event.type === 'assistant') lastText = assistantText(event) || lastText;
+        if (event.type === 'assistant') {
+          lastText = assistantText(event) || lastText;
+          if (event.is_api_error_message === true || event.error === 'rate_limit') apiErrorText = assistantText(event) || apiErrorText;
+        }
+        const seen = structuredLimit(event);
+        if (seen) refusal = { ...refusal, ...seen };
         if (event.type === 'result') lastResult = event as ResultEvent;
         log.append(event, line.length);
       });
@@ -315,7 +318,8 @@ class TaskRunner {
     if (outcome !== 'failed') return { outcome };
     const reason =
       spawnError || lastResult?.result || (stderrTail.trim() ? stderrTail.trim().split('\n').slice(-3).join(' | ') : `claude exited with code ${exitCode}`);
-    if (!spawnError && USAGE_LIMIT.test(reason)) return { outcome, error: safeError(usageLimitError(reason)).slice(0, 2000), stopReason: 'usage_limit' };
+    const limit = spawnError ? undefined : detectUsageLimit({ structured: refusal, texts: [reason, apiErrorText] });
+    if (limit) return { outcome, error: safeError(limit.message).slice(0, 2000), stopReason: 'usage_limit', usageLimit: limit.limit };
     return {
       outcome,
       error: safeError(reason).slice(0, 2000),

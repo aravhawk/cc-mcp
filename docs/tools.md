@@ -25,7 +25,7 @@ Returns the task view immediately (`state: "queued"` or `"running"`).
 
 Fields: `id`, `name`, `tags`, `state`, `workspace` (`research`, `path`, `worktree`, `repo_url`), `model`, `effort`, timestamps, `turns`, `cost_usd`, `cwd`, `session_id`, `event_count`, and when applicable `result` (final text, truncated to `result_max_chars`, default 50,000; `result_chars` is the full length), `error`, `stop_reason`, `queue_position`.
 
-A turn that hits a Claude subscription limit fails the task with `stop_reason: "usage_limit"` and an error that includes the reset time when Claude Code reports one. The session is kept: `send_message` resumes it once the limit resets.
+A turn that hits a Claude subscription limit fails the task with `stop_reason: "usage_limit"` and an error that includes the reset time when Claude Code reports one. The task view then also carries `usage_limit: { limit, resets_at, timezone }` (`resets_at` is UTC ISO 8601; each field is present only when known). The session is kept: `send_message` resumes it once the limit resets.
 
 ## get_events
 

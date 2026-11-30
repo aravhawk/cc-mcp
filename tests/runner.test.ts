@@ -11,6 +11,7 @@ import { Scheduler } from '../src/tasks/scheduler.js';
 import { processMatches } from '../src/util/process.js';
 import { TaskStore } from '../src/tasks/store.js';
 import type { TaskMeta, TaskStatus } from '../src/tasks/types.js';
+import { taskView } from '../src/tasks/view.js';
 import { fakeClaude, startTestServer, waitFor, type TestServer } from './helpers.js';
 
 let srv: TestServer | undefined;
@@ -156,6 +157,45 @@ describe('runner edge cases', () => {
     expect(final).toMatchObject({ state: 'failed', stopReason: 'usage_limit' });
     expect(final.error).toContain('resets 2026-01-01T00:00:00.000Z');
     expect(final.error).toContain('send_message');
+  });
+
+  it('recognises the 5-hour limit message and parses its reset time and timezone', async () => {
+    const { store, id } = await queued('LIMIT_5H', '06');
+    await runTask({ taskDir: store.dir(id), claudeBin: fakeClaude });
+    const final = (await store.getStatus(id))!;
+    expect(final).toMatchObject({ state: 'failed', stopReason: 'usage_limit', usageLimit: { limit: '5-hour limit', timezone: 'America/Chicago' } });
+    const resetsAt = new Date(final.usageLimit!.resetsAt!);
+    expect(resetsAt.getTime()).toBeGreaterThan(Date.now());
+    expect(resetsAt.getTime()).toBeLessThanOrEqual(Date.now() + 24 * 3_600_000);
+    const local = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit' }).format(resetsAt);
+    expect(local).toBe('10:20 PM');
+    expect(final.error).toContain("You've hit your 5-hour limit");
+    expect(final.error).toContain(`(resets ${final.usageLimit!.resetsAt})`);
+    expect(final.error).toContain('send_message');
+  });
+
+  it('recognises a weekly limit worded with a curly apostrophe and a dated reset', async () => {
+    const { store, id } = await queued('LIMIT_WEEKLY', '07');
+    await runTask({ taskDir: store.dir(id), claudeBin: fakeClaude });
+    const final = (await store.getStatus(id))!;
+    expect(final).toMatchObject({ state: 'failed', stopReason: 'usage_limit', usageLimit: { limit: 'weekly limit', timezone: 'America/Chicago' } });
+    const local = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(final.usageLimit!.resetsAt!));
+    expect(local).toBe('Dec 3, 10:20 PM');
+  });
+
+  it('prefers the structured limit fields over the message text', async () => {
+    const { store, id } = await queued('LIMIT_STRUCTURED', '08');
+    await runTask({ taskDir: store.dir(id), claudeBin: fakeClaude });
+    const final = (await store.getStatus(id))!;
+    expect(final).toMatchObject({ state: 'failed', stopReason: 'usage_limit', usageLimit: { limit: 'weekly limit', resetsAt: '2026-12-23T04:26:40.000Z' } });
+    expect(final.error).toContain('resets 2026-12-23T04:26:40.000Z');
+  });
+
+  it('exposes the limit in the task view', async () => {
+    const { store, id } = await queued('LIMIT_5H', '09');
+    await runTask({ taskDir: store.dir(id), claudeBin: fakeClaude });
+    const view = taskView((await store.getMeta(id))!, (await store.getStatus(id))!);
+    expect(view).toMatchObject({ stop_reason: 'usage_limit', usage_limit: { limit: '5-hour limit', timezone: 'America/Chicago' } });
   });
 
   it('honours a cancel that lands before the runner starts, without running Claude Code', async () => {
