@@ -24,11 +24,12 @@ export const packageRoot = (): string => fileURLToPath(new URL('../../', import.
 export type InstallSource = { kind: 'git'; origin: string } | { kind: 'npm' } | { kind: 'unknown' };
 
 /**
- * A package under node_modules is an npm install even when some parent directory (a dotfiles repo in ~, say) is a git
+ * A package under node_modules (directly or in an @scope folder) is an npm install even when some parent directory (a dotfiles repo in ~, say) is a git
  * checkout; and a git install has to be a checkout whose top level is the package itself.
  */
 export async function detectInstall(root: string, exec: Exec): Promise<InstallSource> {
-  if (basename(dirname(root)) === 'node_modules') return { kind: 'npm' };
+  const parent = dirname(root);
+  if (basename(basename(parent).startsWith('@') ? dirname(parent) : parent) === 'node_modules') return { kind: 'npm' };
   const top = await exec('git', ['-C', root, 'rev-parse', '--show-toplevel']);
   if (top.code !== 0 || (await realpath(top.stdout.trim()).catch(() => '')) !== (await realpath(root).catch(() => root))) return { kind: 'unknown' };
   const origin = await exec('git', ['-C', root, 'remote', 'get-url', 'origin']);

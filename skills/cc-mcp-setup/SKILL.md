@@ -14,7 +14,7 @@ After every change, run `cc-mcp doctor` and fix each `✖` (fail) before each `!
 Requirements: Node 22+, Claude Code installed and signed in for this user (`claude login`, or `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` saved in the env file), and for remote access a hostname on Cloudflare.
 
 ```sh
-npm i -g cc-mcp
+npm i -g @aravhawk/cc-mcp
 # or from source (needs pnpm: corepack enable):
 git clone https://github.com/aravhawk/cc-mcp && cd cc-mcp
 pnpm install --frozen-lockfile && pnpm build && pnpm link --global

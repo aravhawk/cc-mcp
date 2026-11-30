@@ -22,7 +22,7 @@ Only the current and previous releases are kept. A lock keeps two updates from r
 
 | Install | Source | Checks |
 | --- | --- | --- |
-| npm global | the registry's `latest` | The release must carry a provenance attestation. The installed tarball must match the registry's integrity hash, `npm audit signatures` must pass, and the attestation must name this exact package and version (`pkg:npm/cc-mcp@x.y.z`, unscoped), cover that tarball, and have been built from this repository (the one in `package.json`) by `.github/workflows/publish.yml`. Installed with `--ignore-scripts`. |
+| npm global | the registry's `latest` | The release must carry a provenance attestation. The installed tarball must match the registry's integrity hash, `npm audit signatures` must pass, and the attestation must name this exact package and version (`pkg:npm/%40aravhawk/cc-mcp@x.y.z`), cover that tarball, and have been built from this repository (the one in `package.json`) by `.github/workflows/publish.yml`. Installed with `--ignore-scripts`. |
 | Git checkout | newest stable `vX.Y.Z` tag on your checkout's `origin` | Shallow clone of the tag, `package.json` must match the tag, dependencies come from `pnpm install --frozen-lockfile` (lockfile hashes), then build. This path needs pnpm on the service's `PATH`; without it the update stops with a message pointing at `corepack enable`, and `doctor` warns beforehand. There is no provenance equivalent for git, so trust rests on your origin and TLS; tags are not required to be signed. |
 
 Only plain `x.y.z` versions count (no prereleases). An install that is neither of these (a copied directory, say) cannot update itself, and `doctor` says so.

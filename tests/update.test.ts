@@ -17,7 +17,7 @@ const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), 'cc-mcp-upd-')));
 const REPO = 'https://github.com/aravhawk/cc-mcp';
 
 const integrityOf = (seed: string) => 'sha512-' + createHash('sha512').update(seed).digest('base64');
-const attestation = (integrity: string, repository = REPO, { name = 'cc-mcp', version = '1.0.1', path = '.github/workflows/publish.yml' } = {}) => {
+const attestation = (integrity: string, repository = REPO, { name = '%40aravhawk/cc-mcp', version = '1.0.1', path = '.github/workflows/publish.yml' } = {}) => {
   const statement = {
     subject: [{ name: `pkg:npm/${name}@${version}`, digest: { sha512: Buffer.from(integrity.slice(7), 'base64').toString('hex') } }],
     predicate: { buildDefinition: { externalParameters: { workflow: { repository, path } } } },
@@ -45,8 +45,8 @@ describe('provenance', () => {
     expect(() => verifyProvenance({ attestations: [] }, integrity, REPO, '1.0.1')).toThrow(/no SLSA provenance/);
   });
   it('rejects the right bytes under another package name or version, and another workflow', () => {
-    expect(() => verifyProvenance(attestation(integrity, REPO, { name: '@evil/cc-mcp' }), integrity, REPO, '1.0.1')).toThrow(/does not match the published tarball of pkg:npm\/cc-mcp@1\.0\.1/);
-    expect(() => verifyProvenance(attestation(integrity, REPO, { name: 'cc-mcp-fork' }), integrity, REPO, '1.0.1')).toThrow(/does not match/);
+    expect(() => verifyProvenance(attestation(integrity, REPO, { name: '%40evil/cc-mcp' }), integrity, REPO, '1.0.1')).toThrow(/does not match the published tarball of pkg:npm\/%40aravhawk\/cc-mcp@1\.0\.1/);
+    expect(() => verifyProvenance(attestation(integrity, REPO, { name: 'cc-mcp' }), integrity, REPO, '1.0.1')).toThrow(/does not match/);
     expect(() => verifyProvenance(attestation(integrity, REPO, { version: '1.0.0' }), integrity, REPO, '1.0.1')).toThrow(/does not match/);
     expect(() => verifyProvenance(attestation(integrity, REPO, { path: '.github/workflows/other.yml' }), integrity, REPO, '1.0.1')).toThrow(/built by \.github\/workflows\/other\.yml, expected \.github\/workflows\/publish\.yml/);
   });
@@ -62,16 +62,16 @@ describe('npm source', () => {
       if (args[0] === 'config') return { code: 0, stdout: 'https://registry.example/\n', stderr: '' };
       if (args[0] === 'install') {
         const prefix = args[args.indexOf('--prefix') + 1]!;
-        mkdirSync(join(prefix, 'node_modules/cc-mcp/dist'), { recursive: true });
-        writeFileSync(join(prefix, 'node_modules/cc-mcp/dist/cli.js'), '');
-        writeFileSync(join(prefix, 'package-lock.json'), JSON.stringify({ packages: { 'node_modules/cc-mcp': { integrity: opts.installedIntegrity ?? integrity } } }));
+        mkdirSync(join(prefix, 'node_modules/@aravhawk/cc-mcp/dist'), { recursive: true });
+        writeFileSync(join(prefix, 'node_modules/@aravhawk/cc-mcp/dist/cli.js'), '');
+        writeFileSync(join(prefix, 'package-lock.json'), JSON.stringify({ packages: { 'node_modules/@aravhawk/cc-mcp': { integrity: opts.installedIntegrity ?? integrity } } }));
       }
       if (args[0] === 'audit') return { code: opts.auditCode ?? 0, stdout: '', stderr: o?.cwd ? '' : 'no cwd' };
       return { code: 0, stdout: '', stderr: '' };
     };
     const fetchStub = (async (url: string) => {
       if (url.endsWith('/att')) return Response.json(attestation(integrity, opts.repository));
-      if (url.endsWith('/latest') || url.endsWith('/1.0.1')) return Response.json(doc);
+      if (url.startsWith('https://registry.example/@aravhawk%2fcc-mcp/') && (url.endsWith('/latest') || url.endsWith('/1.0.1'))) return Response.json(doc);
       return new Response('{}', { status: 404 });
     }) as unknown as typeof fetch;
     return { source: npmSource({ exec, repository: REPO, fetch: fetchStub }), calls };
@@ -84,7 +84,7 @@ describe('npm source', () => {
   it('installs without scripts into a staging prefix and verifies hash, signatures and provenance', async () => {
     const { source, calls } = registry();
     const dir = join(tmp(), 'stage');
-    expect(await source.stage('1.0.1', dir)).toBe(join(dir, 'node_modules/cc-mcp'));
+    expect(await source.stage('1.0.1', dir)).toBe(join(dir, 'node_modules/@aravhawk/cc-mcp'));
     expect(calls.find((c) => c.startsWith('npm install'))).toContain('--ignore-scripts');
     expect(calls).toContain('npm audit signatures');
   });
@@ -116,7 +116,7 @@ describe('git source', () => {
       if (args[0] === 'clone') {
         const dir = args.at(-1)!;
         mkdirSync(join(dir, 'dist'), { recursive: true });
-        writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'cc-mcp', version: '1.0.1' }));
+        writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@aravhawk/cc-mcp', version: '1.0.1' }));
         writeFileSync(join(dir, 'dist/cli.js'), '');
       }
       return { code: 0, stdout: '', stderr: '' };
@@ -145,11 +145,11 @@ describe('git source', () => {
       if (args[0] === 'clone') {
         const dir = args.at(-1)!;
         mkdirSync(dir, { recursive: true });
-        writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'cc-mcp', version: '9.9.9' }));
+        writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@aravhawk/cc-mcp', version: '9.9.9' }));
       }
       return { code: 0, stdout: '', stderr: '' };
     };
-    await expect(gitSource({ exec, origin: 'x' }).stage('1.0.1', join(tmp(), 's'))).rejects.toThrow(/contains cc-mcp@9.9.9/);
+    await expect(gitSource({ exec, origin: 'x' }).stage('1.0.1', join(tmp(), 's'))).rejects.toThrow(/contains @aravhawk\/cc-mcp@9.9.9/);
   });
 });
 
@@ -272,11 +272,14 @@ describe('detectInstall', () => {
     const home = tmp();
     git(home, 'init', '-q');
     git(home, 'remote', 'add', 'origin', 'https://example.com/dotfiles.git');
-    const npmRoot = join(home, '.npm-global', 'lib', 'node_modules', 'cc-mcp');
+    const npmRoot = join(home, '.npm-global', 'lib', 'node_modules', '@aravhawk', 'cc-mcp');
     const copied = join(home, 'apps', 'cc-mcp');
     mkdirSync(npmRoot, { recursive: true });
     mkdirSync(copied, { recursive: true });
     expect(await detectInstall(npmRoot, systemExec)).toEqual({ kind: 'npm' });
+    const unscopedRoot = join(home, 'pnpm', 'node_modules', 'cc-mcp');
+    mkdirSync(unscopedRoot, { recursive: true });
+    expect(await detectInstall(unscopedRoot, systemExec)).toEqual({ kind: 'npm' });
     expect(await detectInstall(copied, systemExec)).toEqual({ kind: 'unknown' });
     expect(await detectInstall(home, systemExec)).toEqual({ kind: 'git', origin: 'https://example.com/dotfiles.git' });
   });
