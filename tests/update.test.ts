@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
@@ -7,7 +8,8 @@ import { describe, expect, it } from 'vitest';
 import { planUpdate } from '../src/commands/update.js';
 import type { ExecResult, ServiceBackend } from '../src/service/backend.js';
 import { applyUpdate } from '../src/update/apply.js';
-import { appPaths, pointCurrent, readState, updateState } from '../src/update/install.js';
+import { systemExec } from '../src/service/system.js';
+import { appPaths, detectInstall, pointCurrent, readState, updateState } from '../src/update/install.js';
 import { gitSource, npmSource, verifyProvenance, type ReleaseSource } from '../src/update/sources.js';
 import { compareVersions, isStable } from '../src/util/version.js';
 
@@ -186,6 +188,25 @@ describe('applyUpdate', () => {
     expect(existsSync(s.paths.releases) ? await readdir(s.paths.releases) : []).toEqual([]);
   });
 
+  it('says so when the previous release does not come back either', async () => {
+    const s = setup();
+    await pointCurrent(s.paths, s.old);
+    const said: string[] = [];
+    expect(await applyUpdate({ ...deps(s, async () => false), say: (m: string) => void said.push(m) }, '2.0.0')).toBe('rolled_back');
+    expect(said.join('\n')).toContain('previous version is not answering either');
+  });
+
+  it('refuses anything but a plain version before touching the disk', async () => {
+    const s = setup();
+    await pointCurrent(s.paths, s.old);
+    mkdirSync(join(s.home, 'data'));
+    for (const version of ['../../data', 'latest', '1.2']) {
+      await expect(applyUpdate(deps(s, async () => true), version)).rejects.toThrow('not a release version');
+    }
+    expect(existsSync(join(s.home, 'data'))).toBe(true);
+    expect(readlinkSync(s.paths.current)).toBe(s.old);
+  });
+
   it('does not run two updates at once', async () => {
     const s = setup();
     await pointCurrent(s.paths, s.old);
@@ -193,7 +214,7 @@ describe('applyUpdate', () => {
     const gate = new Promise<boolean>((resolve) => (release = () => resolve(true)));
     const first = applyUpdate(deps(s, () => gate), '2.0.0');
     await new Promise((r) => setTimeout(r, 100));
-    await expect(applyUpdate(deps(s, async () => true), '2.0.0')).rejects.toThrow(/lock/);
+    await expect(applyUpdate(deps(s, async () => true), '2.0.0')).rejects.toThrow('another update is already running');
     release();
     await first;
   });
@@ -222,5 +243,22 @@ describe('planUpdate', () => {
   it('skips a version that already failed its health check, unless asked explicitly', async () => {
     expect((await plan({ latest: '1.1.0', failed: '1.1.0', auto: true })).target).toBeUndefined();
     expect((await plan({ latest: '1.1.0', failed: '1.1.0', auto: false, to: '1.1.0' })).target).toBe('1.1.0');
+  });
+});
+
+describe('detectInstall', () => {
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'ignore' });
+
+  it('treats a package under node_modules as npm even inside a git checkout, and needs the checkout root for git', async () => {
+    const home = tmp();
+    git(home, 'init', '-q');
+    git(home, 'remote', 'add', 'origin', 'https://example.com/dotfiles.git');
+    const npmRoot = join(home, '.npm-global', 'lib', 'node_modules', 'cc-mcp');
+    const copied = join(home, 'apps', 'cc-mcp');
+    mkdirSync(npmRoot, { recursive: true });
+    mkdirSync(copied, { recursive: true });
+    expect(await detectInstall(npmRoot, systemExec)).toEqual({ kind: 'npm' });
+    expect(await detectInstall(copied, systemExec)).toEqual({ kind: 'unknown' });
+    expect(await detectInstall(home, systemExec)).toEqual({ kind: 'git', origin: 'https://example.com/dotfiles.git' });
   });
 });

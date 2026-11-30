@@ -10,7 +10,7 @@ import { applyUpdate } from '../update/apply.js';
 import { appPaths, detectInstall, packageRoot, readState, updateState, type AppPaths, type InstallSource } from '../update/install.js';
 import { gitSource, npmSource, type ReleaseSource } from '../update/sources.js';
 import { version as running } from '../version.js';
-import { compareVersions } from '../util/version.js';
+import { compareVersions, isStable } from '../util/version.js';
 
 function repositoryUrl(): string {
   const pkg = JSON.parse(readFileSync(join(packageRoot(), 'package.json'), 'utf8')) as { repository?: { url?: string } };
@@ -45,6 +45,8 @@ export async function planUpdate(
 
 export async function updateCommand(args: string[]): Promise<void> {
   const { values } = parseArgs({ args, options: { check: { type: 'boolean' }, auto: { type: 'boolean' }, to: { type: 'string' } } });
+  const to = values.to?.trim().replace(/^v/, '');
+  if (to !== undefined && !isStable(to)) throw new UserError(`--to takes a release version such as 1.2.3 (got "${values.to}")`);
   const config = loadConfig();
   const paths = appPaths(config.home);
   const say = (message: string): void => void process.stdout.write(message + '\n');
@@ -53,7 +55,7 @@ export async function updateCommand(args: string[]): Promise<void> {
   const state = await readState(paths);
   const install = state.install ?? (await detectInstall(packageRoot(), systemExec));
   const source = sourceFor(install);
-  const plan = await planUpdate(config, paths, source, { to: values.to?.replace(/^v/, ''), auto: values.auto ?? false, running });
+  const plan = await planUpdate(config, paths, source, { to, auto: values.auto ?? false, running });
 
   if (values.check) {
     say(`running  ${running}`);

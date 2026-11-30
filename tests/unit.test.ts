@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +16,7 @@ import { resolveWorkspace, validateRepoUrl } from '../src/tasks/workspace.js';
 import { UserError } from '../src/errors.js';
 import { withLock } from '../src/util/fs.js';
 import { parseDuration } from '../src/util/duration.js';
+import { processMatches } from '../src/util/process.js';
 
 describe('SlidingWindowLimiter', () => {
   it('allows up to the limit then blocks until the window slides', () => {
@@ -281,5 +283,19 @@ describe('misc', () => {
     expect(compareVersions('2.1.332', '2.1.0')).toBeGreaterThan(0);
     expect(compareVersions('1.9.9', '2.0.0')).toBeLessThan(0);
     expect(compareVersions('2.1.0', '2.1.0')).toBe(0);
+  });
+});
+
+describe('processMatches', () => {
+  it('recognises a live process by a marker in its command line, and nothing else', async () => {
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 't_marker123'], { stdio: 'ignore' });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(processMatches(child.pid, 't_marker123')).toBe(true);
+    expect(processMatches(child.pid, 't_other')).toBe(false);
+    expect(processMatches(undefined, 't_marker123')).toBe(false);
+    expect(processMatches(child.pid, undefined)).toBe(false);
+    child.kill('SIGKILL');
+    await new Promise((r) => child.once('exit', r));
+    expect(processMatches(child.pid, 't_marker123')).toBe(false);
   });
 });

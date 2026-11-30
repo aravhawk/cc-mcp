@@ -12,7 +12,7 @@ Task states: `queued`, `running`, `completed`, `failed`, `cancelled`, `timed_out
 | `name`, `tags` | Optional label (80 chars) and up to 10 tags of 1-32 characters from `A-Za-z0-9._:-`. |
 | `model` | Alias or full name allowed by `CC_MCP_ALLOWED_MODELS`. Default `opus`. |
 | `effort` | `low` to `max`, bounded by `CC_MCP_MAX_EFFORT` (default `high`). The tool schema only advertises allowed values. |
-| `max_minutes` | Wall-clock limit for one run. Default `CC_MCP_DEFAULT_MINUTES` (30), ceiling `CC_MCP_MAX_MINUTES` (at least 240). A run is the initial start or one resume; interrupted turns share a run. |
+| `max_minutes` | Wall-clock limit for one run. Default `CC_MCP_DEFAULT_MINUTES` (30), ceiling `CC_MCP_MAX_MINUTES` (default 240). A run is the initial start or one resume; interrupted turns share a run. |
 | `max_budget_usd` | Optional spend cap for the whole task, passed to Claude Code as `--max-budget-usd` (remaining budget on each turn). |
 | `path`, `isolation` | Work in an existing directory under an allowed root. `isolation: "worktree"` uses a throwaway git worktree. |
 | `repo_url` | Clone and work in a repository. Disabled unless the operator sets `CC_MCP_REPO_URL_HOSTS`. |
@@ -24,6 +24,8 @@ Returns the task view immediately (`state: "queued"` or `"running"`).
 `get_task` never blocks. `wait_task` polls until the task is finished or `timeout_seconds` elapses (default 60, capped by `CC_MCP_MAX_WAIT_SECONDS`, default 90, so a tunnel idle timeout never fires). It returns `timed_out: true` when the task is still active; call it again.
 
 Fields: `id`, `name`, `tags`, `state`, `workspace` (`research`, `path`, `worktree`, `repo_url`), `model`, `effort`, timestamps, `turns`, `cost_usd`, `cwd`, `session_id`, `event_count`, and when applicable `result` (final text, truncated to `result_max_chars`, default 50,000; `result_chars` is the full length), `error`, `stop_reason`, `queue_position`.
+
+A turn that hits a Claude subscription limit fails the task with `stop_reason: "usage_limit"` and an error that includes the reset time when Claude Code reports one. The session is kept: `send_message` resumes it once the limit resets.
 
 ## get_events
 

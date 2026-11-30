@@ -113,6 +113,20 @@ describe('launchd backend', () => {
     expect(result.notes[0]).toContain('log in');
   });
 
+  it('retries bootstrap while launchd is still removing the old job', async () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'cc-mcp-svc-')));
+    let failures = 2;
+    const calls: string[] = [];
+    const exec = async (cmd: string, args: string[]): Promise<ExecResult> => {
+      calls.push(args[0]!);
+      if (args[0] === 'bootstrap' && failures-- > 0) return { code: 5, stdout: '', stderr: 'Bootstrap failed: 5: Input/output error' };
+      return { code: 0, stdout: '', stderr: '' };
+    };
+    const backend = createBackend({ platform: 'darwin', home, user: 'pi', uid: 1000, exec, stream: async () => 0, retryMs: 1 });
+    await backend.install(spec);
+    expect(calls).toEqual(['bootout', 'bootstrap', 'bootstrap', 'bootstrap', 'kickstart']);
+  });
+
   it('reads running state and pid from launchctl print', async () => {
     const { backend } = harness('darwin', { 'launchctl print gui/1000/io.github.aravhawk.cc-mcp': { stdout: '\tstate = running\n\tpid = 777\n' } });
     await backend.install(spec);

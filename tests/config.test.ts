@@ -82,6 +82,19 @@ describe('parseConfig', () => {
     expect(bad.problems.map((p) => p.key).sort()).toEqual(['CC_MCP_ALLOWED_HOSTS', 'CC_MCP_ALLOWED_ORIGINS', 'CC_MCP_REPO_URL_HOSTS']);
   });
 
+  it('takes whole numbers where only whole numbers make sense', () => {
+    const { problems } = parseConfig({ CC_MCP_PORT: '8787.5', CC_MCP_MAX_CONCURRENT: '2.5', CC_MCP_DEFAULT_MINUTES: '30.5' });
+    expect(problems.map((p) => p.key).sort()).toEqual(['CC_MCP_DEFAULT_MINUTES', 'CC_MCP_MAX_CONCURRENT', 'CC_MCP_PORT']);
+    expect(problems[0]!.message).toContain('whole number');
+    expect(parseConfig({ CC_MCP_MAX_BUDGET_USD: '2.5' }).config.maxBudgetUsd).toBe(2.5);
+  });
+
+  it('rejects a default model that the allowlist would refuse, and a bind address with a scheme', () => {
+    const { problems } = parseConfig({ CC_MCP_ALLOWED_MODELS: 'sonnet', CC_MCP_HOST: 'http://0.0.0.0' });
+    expect(problems.map((p) => p.key).sort()).toEqual(['CC_MCP_DEFAULT_MODEL', 'CC_MCP_HOST']);
+    expect(parseConfig({ CC_MCP_ALLOWED_MODELS: 'sonnet', CC_MCP_DEFAULT_MODEL: 'sonnet', CC_MCP_HOST: '::' }).problems).toEqual([]);
+  });
+
   it('treats an empty value as unset', () => {
     expect(parseConfig({ CC_MCP_PUBLIC_URL: '', CC_MCP_PORT: ' ' }).problems).toEqual([]);
   });

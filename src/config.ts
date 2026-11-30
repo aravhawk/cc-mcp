@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { parsePublicUrl } from './util/url.js';
@@ -90,11 +91,13 @@ export function parseConfig(env: Env = process.env): { config: Config; problems:
     if (['0', 'false', 'no', 'off'].includes(value)) return false;
     return fail(key, `CC_MCP_${key} must be true or false (got "${raw(key)}")`);
   };
-  const num = (key: string, fallback: number, min: number, max: number): number => {
+  const num = (key: string, fallback: number, min: number, max: number, whole = true): number => {
     const value = raw(key);
     if (value === undefined) return fallback;
     const n = Number(value);
-    if (!Number.isFinite(n) || n < min || n > max) return fail(key, `CC_MCP_${key} must be a number between ${min} and ${max} (got "${value}")`);
+    if (!Number.isFinite(n) || n < min || n > max || (whole && !Number.isInteger(n))) {
+      return fail(key, `CC_MCP_${key} must be a ${whole ? 'whole number' : 'number'} between ${min} and ${max} (got "${value}")`);
+    }
     return n;
   };
   const oneOf = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => {
@@ -156,13 +159,24 @@ export function parseConfig(env: Env = process.env): { config: Config; problems:
       return fail('ALLOWED_ORIGINS', `CC_MCP_ALLOWED_ORIGINS takes origins such as https://app.example.com (got "${entry}")`);
     }),
   );
+  const host = field('HOST', '127.0.0.1', () => {
+    const value = raw('HOST') ?? '127.0.0.1';
+    if (!isIP(value) && !/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(value)) return fail('HOST', `CC_MCP_HOST takes an address to bind such as 127.0.0.1, without scheme or port (got "${value}")`);
+    return value;
+  });
+  const allowedModels = list('ALLOWED_MODELS', ['opus', 'sonnet', 'haiku', 'claude-*']);
+  const defaultModel = field('DEFAULT_MODEL', 'opus', () => {
+    const value = raw('DEFAULT_MODEL') ?? 'opus';
+    if (!modelAllowed({ allowedModels }, value)) return fail('DEFAULT_MODEL', `CC_MCP_DEFAULT_MODEL "${value}" is not in CC_MCP_ALLOWED_MODELS (${allowedModels.join(', ')})`);
+    return value;
+  });
   const allowedHosts = ['localhost', '127.0.0.1', '::1', ...(publicUrl ? [new URL(publicUrl).hostname] : []), ...hostList('ALLOWED_HOSTS')];
 
   return {
     problems,
     config: {
       home,
-      host: raw('HOST') ?? '127.0.0.1',
+      host,
       port: field('PORT', 8787, () => num('PORT', 8787, 0, 65535)),
       dataDir: join(home, 'data'),
       researchDir: join(home, 'research'),
@@ -176,13 +190,13 @@ export function parseConfig(env: Env = process.env): { config: Config; problems:
       maxQueue: field('MAX_QUEUE', 20, () => num('MAX_QUEUE', 20, 0, 1000)),
       defaultMinutes,
       maxMinutes,
-      maxBudgetUsd: field<number | undefined>('MAX_BUDGET_USD', undefined, () => (raw('MAX_BUDGET_USD') === undefined ? undefined : num('MAX_BUDGET_USD', 0, 0.01, 100_000))),
+      maxBudgetUsd: field<number | undefined>('MAX_BUDGET_USD', undefined, () => (raw('MAX_BUDGET_USD') === undefined ? undefined : num('MAX_BUDGET_USD', 0, 0.01, 100_000, false))),
       maxWaitSeconds: field('MAX_WAIT_SECONDS', 90, () => num('MAX_WAIT_SECONDS', 90, 1, 600)),
       maxBodyBytes: field('MAX_BODY_BYTES', 1_048_576, () => num('MAX_BODY_BYTES', 1_048_576, 1024, 64 * 1024 * 1024)),
       rateLimitPerMinute: field('RATE_LIMIT_PER_MINUTE', 300, () => num('RATE_LIMIT_PER_MINUTE', 300, 1, 1_000_000)),
       authMaxFailures: field('AUTH_MAX_FAILURES', 5, () => num('AUTH_MAX_FAILURES', 5, 1, 1000)),
-      defaultModel: raw('DEFAULT_MODEL') ?? 'opus',
-      allowedModels: list('ALLOWED_MODELS', ['opus', 'sonnet', 'haiku', 'claude-*']),
+      defaultModel,
+      allowedModels,
       maxEffort: field<Effort>('MAX_EFFORT', 'high', () => oneOf('MAX_EFFORT', EFFORTS, 'high')),
       claudeBin: raw('CLAUDE_BIN') ?? 'claude',
       researchTools: list('RESEARCH_TOOLS', ['WebSearch', 'WebFetch', 'Read', 'Write', 'Edit', 'Glob', 'Grep']),

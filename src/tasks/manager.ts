@@ -6,6 +6,7 @@ import type { Config } from '../config.js';
 import { UserError } from '../errors.js';
 import type { Logger } from '../log.js';
 import { sleep } from '../util/fs.js';
+import { processMatches } from '../util/process.js';
 import { pageEvents, type EventPageOptions } from './events.js';
 import { Scheduler, type SchedulerOptions } from './scheduler.js';
 import { parseQuery, searchTasks } from './search.js';
@@ -176,7 +177,8 @@ export class TaskManager {
     await this.store.setCancelMarker(id);
     const runnerPid = (await this.store.getStatus(id))?.runnerPid;
     try {
-      if (runnerPid) process.kill(runnerPid, 'SIGTERM');
+      if (!processMatches(runnerPid, id)) throw new Error('runner is gone');
+      process.kill(runnerPid!, 'SIGTERM');
     } catch {
       await this.scheduler.forceCancel(id);
     }

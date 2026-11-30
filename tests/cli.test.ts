@@ -47,6 +47,15 @@ describe('cc-mcp CLI', () => {
     expect(cli('token', 'create', '--label', 'bad/label').status).toBe(1);
   });
 
+  it('refuses an update target or a log length that is not what it looks like', () => {
+    const update = cli('update', '--to', '../../data');
+    expect(update.status).toBe(1);
+    expect(update.stderr).toContain('--to takes a release version');
+    const logs = cli('service', 'logs', '-n', 'lots');
+    expect(logs.status).toBe(1);
+    expect(logs.stderr).toContain('--lines takes a positive whole number');
+  });
+
   it('lists pending pairing requests and refuses non-interactive approval without --yes', () => {
     expect(cli('pair').stdout).toContain('no pending');
     expect(cli('pair', 'ABCD-EFGH', '--yes').status).toBe(1);
@@ -63,8 +72,10 @@ describe('cc-mcp CLI', () => {
     const noAuth = await runDoctor(config, { env: { PATH: process.env.PATH, FAKE_CLAUDE_AUTH: 'no' } });
     expect(noAuth.find((c) => c.name === 'claude auth')?.status).toBe('fail');
 
-    const withToken = await runDoctor(config, { env: { PATH: process.env.PATH, FAKE_CLAUDE_AUTH: 'no', CLAUDE_CODE_OAUTH_TOKEN: 'abc' } });
-    expect(withToken.find((c) => c.name === 'claude auth')?.detail).toContain('setup-token');
+    const underService = await runDoctor(config, { env: { PATH: process.env.PATH, FAKE_CLAUDE_AUTH: 'no', CLAUDE_CODE_OAUTH_TOKEN: 'abc', CC_MCP_SERVICE: '1' } });
+    expect(underService.find((c) => c.name === 'claude auth')?.detail).toContain('setup-token');
+    const shellOnly = await runDoctor(config, { env: { PATH: process.env.PATH, FAKE_CLAUDE_AUTH: 'no', CLAUDE_CODE_OAUTH_TOKEN: 'abc', CC_MCP_ENV_FILE: join(home, 'no-env') } });
+    expect(shellOnly.find((c) => c.name === 'claude auth')).toMatchObject({ status: 'warn', detail: expect.stringContaining('the service reads only that file') });
 
     const missing = await runDoctor(loadConfig({ CC_MCP_HOME: home, CC_MCP_CLAUDE_BIN: '/nonexistent/claude' }), { env: { PATH: process.env.PATH } });
     expect(missing.find((c) => c.name === 'claude binary')?.status).toBe('fail');
@@ -82,7 +93,7 @@ describe('cc-mcp CLI', () => {
       const out = cliWith(brokenEnv(), 'doctor');
       expect(out.status).toBe(1);
       expect(out.stdout).toContain('✖ config');
-      expect(out.stdout).toContain('CC_MCP_PORT must be a number');
+      expect(out.stdout).toContain('CC_MCP_PORT must be a whole number');
       expect(out.stdout).toContain('CC_MCP_PUBLIC_URL: use https://cc.example.com');
       expect(out.stdout).toContain('cc-mcp setup');
       expect(out.stdout).toContain('claude binary');

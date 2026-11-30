@@ -77,7 +77,9 @@ export async function serviceCommand(args: string[]): Promise<void> {
       return;
     }
     case 'logs': {
-      process.exitCode = await backend.logs({ lines: Number(values.lines ?? 100), follow: values.follow ?? false });
+      const lines = Number(values.lines ?? 100);
+      if (!Number.isInteger(lines) || lines < 1) throw new UserError(`--lines takes a positive whole number (got "${values.lines}")`);
+      process.exitCode = await backend.logs({ lines, follow: values.follow ?? false });
       return;
     }
     default:

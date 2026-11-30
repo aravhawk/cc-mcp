@@ -193,4 +193,14 @@ describe('OAuth 2.1 with pairing-code approval', () => {
     expect((await bad()).status).toBe(429);
     expect(srv.auditLog().filter((e) => e.event === 'auth_failure')).toHaveLength(3);
   });
+
+  it('treats malformed Basic credentials as a failed client login, not a server error', async () => {
+    const client = await register({ token_endpoint_auth_method: 'client_secret_basic' });
+    const basic = (id: string, secret: string) => ({ ...form({ grant_type: 'refresh_token', refresh_token: 'x' }), headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: 'Basic ' + Buffer.from(`${id}:${secret}`).toString('base64') } });
+    const res = await o('/token', basic(client.client_id, '%E0%A4%A'));
+    expect(res.status).toBe(401);
+    expect(res.json).toMatchObject({ error: 'invalid_client' });
+    const plus = await o('/token', basic(client.client_id, encodeURIComponent(client.client_secret!)));
+    expect(plus.json).toMatchObject({ error: 'invalid_grant' });
+  });
 });

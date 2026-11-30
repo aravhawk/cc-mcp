@@ -3,10 +3,10 @@ import { closeSync, openSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Config } from '../config.js';
 import type { Logger } from '../log.js';
-import { killGroup } from '../util/process.js';
+import { killGroup, processMatches } from '../util/process.js';
 import { buildChildEnv } from './env.js';
 import type { TaskStore } from './store.js';
-import { isTerminal } from './types.js';
+import { isTerminal, type TaskStatus } from './types.js';
 
 const DEFAULT_STALE_MS = 30_000;
 
@@ -74,16 +74,22 @@ export class Scheduler {
 
   /** Marks a task cancelled when its runner could not do it. With onlyIfStale, a live runner is left alone. */
   async forceCancel(id: string, onlyIfStale = false): Promise<void> {
+    const sessionId = (await this.store.getMeta(id))?.sessionId;
     await this.store.updateStatus(id, (s) => {
       if (isTerminal(s.state)) return;
       if (onlyIfStale && !this.isStale(s)) return;
-      killGroup(s.claudePid, 'SIGKILL');
-      killGroup(s.runnerPid, 'SIGKILL');
+      this.kill(id, sessionId, s);
       s.state = 'cancelled';
       s.finishedAt = new Date().toISOString();
       delete s.runnerPid;
       delete s.claudePid;
     });
+  }
+
+  /** Kills the task's own processes only, never whatever has since been given their pids. */
+  private kill(id: string, sessionId: string | undefined, s: TaskStatus): void {
+    if (processMatches(s.claudePid, sessionId)) killGroup(s.claudePid, 'SIGKILL');
+    if (processMatches(s.runnerPid, id)) killGroup(s.runnerPid, 'SIGKILL');
   }
 
   private isStale(status: { heartbeatAt?: string; updatedAt: string }): boolean {
@@ -153,10 +159,10 @@ export class Scheduler {
   }
 
   private async reap(id: string): Promise<void> {
+    const sessionId = (await this.store.getMeta(id))?.sessionId;
     await this.store.updateStatus(id, (s) => {
       if (s.state !== 'running') return;
-      killGroup(s.claudePid, 'SIGKILL');
-      killGroup(s.runnerPid, 'SIGKILL');
+      this.kill(id, sessionId, s);
       s.state = 'failed';
       s.error = 'runner process disappeared (host restarted or process was killed); send a message to resume the session';
       s.stopReason = 'runner_lost';
