@@ -22,8 +22,8 @@ Only the current and previous releases are kept. A lock keeps two updates from r
 
 | Install | Source | Checks |
 | --- | --- | --- |
-| npm global | the registry's `latest` | The release must carry a provenance attestation. The installed tarball must match the registry's integrity hash, `npm audit signatures` must pass, and the attestation must be for that exact tarball and built from this repository (the one in `package.json`). Installed with `--ignore-scripts`. |
-| Git checkout | newest stable `vX.Y.Z` tag on your checkout's `origin` | Shallow clone of the tag, `package.json` must match the tag, dependencies come from `npm ci` (lockfile hashes), then build. There is no provenance equivalent for git, so trust rests on your origin and TLS; tags are not required to be signed. |
+| npm global | the registry's `latest` | The release must carry a provenance attestation. The installed tarball must match the registry's integrity hash, `npm audit signatures` must pass, and the attestation must name this exact package and version (`pkg:npm/cc-mcp@x.y.z`, unscoped), cover that tarball, and have been built from this repository (the one in `package.json`) by `.github/workflows/publish.yml`. Installed with `--ignore-scripts`. |
+| Git checkout | newest stable `vX.Y.Z` tag on your checkout's `origin` | Shallow clone of the tag, `package.json` must match the tag, dependencies come from `pnpm install --frozen-lockfile` (lockfile hashes), then build. This path needs pnpm on the service's `PATH`; without it the update stops with a message pointing at `corepack enable`, and `doctor` warns beforehand. There is no provenance equivalent for git, so trust rests on your origin and TLS; tags are not required to be signed. |
 
 Only plain `x.y.z` versions count (no prereleases). An install that is neither of these (a copied directory, say) cannot update itself, and `doctor` says so.
 
@@ -37,6 +37,6 @@ Only plain `x.y.z` versions count (no prereleases). An install that is neither o
 ## Limits
 
 - Updates move the code the **service** runs. The `cc-mcp` command on your PATH is whatever you installed; `service status` shows the running version.
-- The npm path has not run against the real registry yet because cc-mcp is not published. It is tested with a stubbed registry and a real server process.
+- The npm path has not run against the real registry yet. It is tested with a stubbed registry and a real server process.
 - npm installs resolve the release's dependencies within its `package.json` ranges at install time; only cc-mcp's own tarball is tied to provenance. Git installs use the tag's lockfile.
 - If a new release changes how task files are stored, old runners keep running their old code against them. Releases that do that will say so in the changelog.

@@ -15,6 +15,14 @@ export interface ReleaseSource {
 
 const PACKAGE = 'cc-mcp';
 const NPM_FLAGS = ['--ignore-scripts', '--no-audit', '--no-fund'];
+/** Where the npm package's trusted publisher is bound: the attestation must come from this workflow file. */
+export const PUBLISH_WORKFLOW = '.github/workflows/publish.yml';
+
+/** Source installs are built with the pnpm that the checkout pins (packageManager), which corepack provides. */
+export async function requirePnpm(exec: Exec): Promise<void> {
+  const found = await exec('pnpm', ['--version']).catch(() => undefined);
+  if (found?.code !== 0) throw new UserError('pnpm is required to update an install from source, and it was not found. Run "corepack enable" (it ships with Node), or "npm i -g pnpm", then update again.');
+}
 
 async function run(exec: Exec, cmd: string, args: string[], cwd?: string): Promise<string> {
   const result = await exec(cmd, args, { cwd, timeoutMs: 600_000 });
@@ -32,21 +40,25 @@ interface Attestations {
 }
 
 /**
- * Ties the registry's signed provenance to this exact tarball and to this repository. The signatures themselves are
- * checked by "npm audit signatures"; this checks that what they vouch for is what we are about to run.
+ * Ties the registry's signed provenance to this exact package, version and tarball, and to this repository's publish
+ * workflow. The signatures themselves are checked by "npm audit signatures"; this checks that what they vouch for is
+ * what we are about to run.
  */
-export function verifyProvenance(doc: Attestations, integrity: string, repository: string): void {
+export function verifyProvenance(doc: Attestations, integrity: string, repository: string, version: string): void {
   const entry = doc.attestations?.find((a) => a.predicateType?.startsWith('https://slsa.dev/provenance/'));
   const payload = entry?.bundle?.dsseEnvelope?.payload;
   if (!payload) throw new UserError('no SLSA provenance attestation for this release');
   const statement = JSON.parse(Buffer.from(payload, 'base64').toString('utf8')) as {
-    subject?: Array<{ digest?: { sha512?: string } }>;
-    predicate?: { buildDefinition?: { externalParameters?: { workflow?: { repository?: string } } } };
+    subject?: Array<{ name?: string; digest?: { sha512?: string } }>;
+    predicate?: { buildDefinition?: { externalParameters?: { workflow?: { repository?: string; path?: string } } } };
   };
   const expectedDigest = Buffer.from(integrity.replace(/^sha512-/, ''), 'base64').toString('hex');
-  if (!statement.subject?.some((s) => s.digest?.sha512 === expectedDigest)) throw new UserError('provenance does not match the published tarball');
-  const built = statement.predicate?.buildDefinition?.externalParameters?.workflow?.repository?.replace(/\.git$/, '');
+  const expectedName = `pkg:npm/${PACKAGE}@${version}`;
+  if (!statement.subject?.some((s) => s.name === expectedName && s.digest?.sha512 === expectedDigest)) throw new UserError(`provenance does not match the published tarball of ${expectedName}`);
+  const workflow = statement.predicate?.buildDefinition?.externalParameters?.workflow;
+  const built = workflow?.repository?.replace(/\.git$/, '');
   if (built !== repository.replace(/\.git$/, '')) throw new UserError(`provenance says the release was built from ${built ?? 'an unknown repository'}, expected ${repository}`);
+  if (workflow?.path !== PUBLISH_WORKFLOW) throw new UserError(`provenance says the release was built by ${workflow?.path ?? 'an unknown workflow'}, expected ${PUBLISH_WORKFLOW}`);
 }
 
 interface VersionDoc {
@@ -88,7 +100,7 @@ export function npmSource(deps: { exec: Exec; repository: string; fetch?: typeof
 
       const res = await get(attestationUrl, { signal: AbortSignal.timeout(15_000) });
       if (!res.ok) throw new UserError(`could not fetch the provenance attestation (${res.status})`);
-      verifyProvenance((await res.json()) as Attestations, doc.dist.integrity, repository);
+      verifyProvenance((await res.json()) as Attestations, doc.dist.integrity, repository, version);
       return requireBuilt(join(dir, 'node_modules', PACKAGE));
     },
   };
@@ -96,7 +108,7 @@ export function npmSource(deps: { exec: Exec; repository: string; fetch?: typeof
 
 /**
  * From-source installs follow v-tags on the checkout's own origin. Authenticity is the origin over TLS plus the lockfile
- * (npm ci verifies every dependency hash); git has no provenance equivalent, and tags are not required to be signed.
+ * (a frozen pnpm lockfile verifies every dependency hash); git has no provenance equivalent, and tags are not required to be signed.
  */
 export function gitSource(deps: { exec: Exec; origin: string }): ReleaseSource {
   const { exec, origin } = deps;
@@ -108,12 +120,13 @@ export function gitSource(deps: { exec: Exec; origin: string }): ReleaseSource {
     },
 
     async stage(version, dir) {
+      await requirePnpm(exec);
       await run(exec, 'git', ['clone', '--quiet', '--depth', '1', '--branch', `v${version}`, '--', origin, dir]);
       const pkg = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')) as { name?: string; version?: string };
       if (pkg.name !== PACKAGE || pkg.version !== version) throw new UserError(`tag v${version} contains ${pkg.name}@${pkg.version}`);
-      await run(exec, 'npm', ['ci', ...NPM_FLAGS], dir);
-      await run(exec, 'npm', ['run', 'build'], dir);
-      await run(exec, 'npm', ['prune', '--omit=dev', ...NPM_FLAGS], dir);
+      await run(exec, 'pnpm', ['install', '--frozen-lockfile', '--ignore-scripts'], dir);
+      await run(exec, 'pnpm', ['run', 'build'], dir);
+      await run(exec, 'pnpm', ['prune', '--prod', '--ignore-scripts'], dir);
       return requireBuilt(dir);
     },
   };

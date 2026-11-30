@@ -21,8 +21,10 @@ MCP client ──HTTPS──▶ Cloudflare Tunnel ──▶ cc-mcp (127.0.0.1) �
 You need Node 22+, [Claude Code](https://docs.anthropic.com/en/docs/claude-code) installed for the user that will run the server, and a hostname on Cloudflare.
 
 ```sh
-git clone https://github.com/aravhawk/cc-mcp && cd cc-mcp
-npm ci && npm run build && npm link      # provides the cc-mcp command
+npm i -g cc-mcp                         # from the npm registry; provides the cc-mcp command
+# or from source (needs pnpm: corepack enable):
+# git clone https://github.com/aravhawk/cc-mcp && cd cc-mcp
+# pnpm install --frozen-lockfile && pnpm build && pnpm link --global
 
 cc-mcp setup --public-url https://cc.example.com
 ```
@@ -83,7 +85,7 @@ The full list is in [docs/configuration.md](docs/configuration.md); the same var
 
 ## Status
 
-The suite (`npm test`) runs against a fake `claude` binary, and CI covers Node 22 and 24. The update flow is also tested against real server processes. What has **not** been exercised live yet: the systemd and launchd integration on real machines (only unit generation and the command sequence are tested), updates against the live npm registry (1.0.0 is the first release), an authenticated Claude Code run through cc-mcp, a real Raspberry Pi behind a live Cloudflare Tunnel, and any particular MCP client (including Hark). If you hit a problem in one of those, please open an issue.
+The suite (`pnpm test`) runs against a fake `claude` binary, and CI covers Node 22 and 24. The update flow is also tested against real server processes. What has **not** been exercised live yet: the systemd and launchd integration on real machines (only unit generation and the command sequence are tested), updates against the live npm registry (1.0.0 is the first release), an authenticated Claude Code run through cc-mcp, a real Raspberry Pi behind a live Cloudflare Tunnel, and any particular MCP client (including Hark). If you hit a problem in one of those, please open an issue.
 
 ## Contributing and security
 

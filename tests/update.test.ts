@@ -17,10 +17,10 @@ const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), 'cc-mcp-upd-')));
 const REPO = 'https://github.com/aravhawk/cc-mcp';
 
 const integrityOf = (seed: string) => 'sha512-' + createHash('sha512').update(seed).digest('base64');
-const attestation = (integrity: string, repository = REPO) => {
+const attestation = (integrity: string, repository = REPO, { name = 'cc-mcp', version = '1.0.1', path = '.github/workflows/publish.yml' } = {}) => {
   const statement = {
-    subject: [{ name: 'pkg:npm/cc-mcp', digest: { sha512: Buffer.from(integrity.slice(7), 'base64').toString('hex') } }],
-    predicate: { buildDefinition: { externalParameters: { workflow: { repository } } } },
+    subject: [{ name: `pkg:npm/${name}@${version}`, digest: { sha512: Buffer.from(integrity.slice(7), 'base64').toString('hex') } }],
+    predicate: { buildDefinition: { externalParameters: { workflow: { repository, path } } } },
   };
   return { attestations: [{ predicateType: 'https://slsa.dev/provenance/v1', bundle: { dsseEnvelope: { payload: Buffer.from(JSON.stringify(statement)).toString('base64') } } }] };
 };
@@ -37,12 +37,18 @@ describe('versions', () => {
 describe('provenance', () => {
   const integrity = integrityOf('tarball');
   it('accepts an attestation for this tarball built from this repository', () => {
-    expect(() => verifyProvenance(attestation(integrity), integrity, REPO + '.git')).not.toThrow();
+    expect(() => verifyProvenance(attestation(integrity), integrity, REPO + '.git', '1.0.1')).not.toThrow();
   });
   it('rejects a different tarball, a different repository and a missing attestation', () => {
-    expect(() => verifyProvenance(attestation(integrityOf('other')), integrity, REPO)).toThrow(/does not match/);
-    expect(() => verifyProvenance(attestation(integrity, 'https://github.com/evil/cc-mcp'), integrity, REPO)).toThrow(/evil/);
-    expect(() => verifyProvenance({ attestations: [] }, integrity, REPO)).toThrow(/no SLSA provenance/);
+    expect(() => verifyProvenance(attestation(integrityOf('other')), integrity, REPO, '1.0.1')).toThrow(/does not match/);
+    expect(() => verifyProvenance(attestation(integrity, 'https://github.com/evil/cc-mcp'), integrity, REPO, '1.0.1')).toThrow(/evil/);
+    expect(() => verifyProvenance({ attestations: [] }, integrity, REPO, '1.0.1')).toThrow(/no SLSA provenance/);
+  });
+  it('rejects the right bytes under another package name or version, and another workflow', () => {
+    expect(() => verifyProvenance(attestation(integrity, REPO, { name: '@evil/cc-mcp' }), integrity, REPO, '1.0.1')).toThrow(/does not match the published tarball of pkg:npm\/cc-mcp@1\.0\.1/);
+    expect(() => verifyProvenance(attestation(integrity, REPO, { name: 'cc-mcp-fork' }), integrity, REPO, '1.0.1')).toThrow(/does not match/);
+    expect(() => verifyProvenance(attestation(integrity, REPO, { version: '1.0.0' }), integrity, REPO, '1.0.1')).toThrow(/does not match/);
+    expect(() => verifyProvenance(attestation(integrity, REPO, { path: '.github/workflows/other.yml' }), integrity, REPO, '1.0.1')).toThrow(/built by \.github\/workflows\/other\.yml, expected \.github\/workflows\/publish\.yml/);
   });
 });
 
@@ -117,8 +123,21 @@ describe('git source', () => {
     };
     const dir = join(tmp(), 'stage');
     expect(await gitSource({ exec, origin: 'https://example.com/r.git' }).stage('1.0.1', dir)).toBe(dir);
-    expect(calls[0]).toContain('clone --quiet --depth 1 --branch v1.0.1');
-    expect(calls.slice(1).map((c) => c.split(' ').slice(0, 2).join(' '))).toEqual(['npm ci', 'npm run', 'npm prune']);
+    expect(calls[0]).toBe('pnpm --version');
+    expect(calls[1]).toContain('clone --quiet --depth 1 --branch v1.0.1');
+    expect(calls.slice(2).map((c) => c.split(' ').slice(0, 2).join(' '))).toEqual(['pnpm install', 'pnpm run', 'pnpm prune']);
+    expect(calls).toContain('pnpm install --frozen-lockfile --ignore-scripts');
+    expect(calls.some((c) => c.startsWith('npm '))).toBe(false);
+  });
+
+  it('says how to get pnpm, and clones nothing, when it is missing', async () => {
+    const calls: string[] = [];
+    const exec = async (cmd: string, args: string[]): Promise<ExecResult> => {
+      calls.push([cmd, ...args].join(' '));
+      return cmd === 'pnpm' ? { code: 127, stdout: '', stderr: 'spawn pnpm ENOENT' } : { code: 0, stdout: '', stderr: '' };
+    };
+    await expect(gitSource({ exec, origin: 'x' }).stage('1.0.1', join(tmp(), 's'))).rejects.toThrow(/pnpm is required.*corepack enable/);
+    expect(calls).toEqual(['pnpm --version']);
   });
 
   it('refuses a tag whose package.json disagrees with it', async () => {

@@ -2,13 +2,14 @@
 
 Bug reports, fixes and small features are welcome. For anything larger, open an issue first so we can agree on the shape.
 
+The project uses [pnpm](https://pnpm.io), pinned by `packageManager` in `package.json`. With Node's bundled corepack, `corepack enable` is all the setup it needs.
+
 ```sh
-npm ci
-npm run lint && npm run typecheck
-npm test          # builds dist/, then runs vitest against a fake claude binary
+pnpm install --frozen-lockfile
+pnpm check        # typecheck, lint, tests (builds dist/, then runs vitest against a fake claude binary) and build
 ```
 
-Use Node 22 or 24. CI runs both.
+Use Node 22 or 24. CI runs both. Maintainers: releases are described in [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Ground rules
 

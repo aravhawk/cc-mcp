@@ -175,6 +175,7 @@ async function checkUpdates(config: Config, add: Add): Promise<void> {
   const state = await readState(paths);
   const install = state.install ?? (await detectInstall(packageRoot(), systemExec));
   if (install.kind === 'unknown') return add('auto-update', 'warn', 'this install is neither an npm global install nor a git checkout with an origin, so it cannot update itself');
+  if (install.kind === 'git' && (await systemExec('pnpm', ['--version'])).code !== 0) return add('auto-update', 'warn', 'installed from source, but pnpm was not found and source updates need it: run "corepack enable"');
   const how = install.kind === 'npm' ? 'npm release with provenance check' : 'git tags on origin';
   if (state.failed) return add('auto-update', 'warn', `${state.failed.version} failed its health check on ${state.failed.at} and was rolled back (${state.failed.reason})`);
   add('auto-update', 'ok', config.pinVersion ? `pinned to ${config.pinVersion}` : `on, ${how}`);
