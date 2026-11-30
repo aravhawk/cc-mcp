@@ -13,7 +13,9 @@ export interface ReleaseSource {
   stage(version: string, dir: string): Promise<string>;
 }
 
-const PACKAGE = 'cc-mcp';
+const PACKAGE = '@aravhawk/cc-mcp';
+/** npm writes a scoped name into the provenance subject (a package URL) with the leading @ percent-encoded. */
+const provenanceSubject = (version: string): string => 'pkg:npm/' + PACKAGE.replace(/^@/, '%40') + '@' + version;
 const NPM_FLAGS = ['--ignore-scripts', '--no-audit', '--no-fund'];
 /** Where the npm package's trusted publisher is bound: the attestation must come from this workflow file. */
 export const PUBLISH_WORKFLOW = '.github/workflows/publish.yml';
@@ -53,7 +55,7 @@ export function verifyProvenance(doc: Attestations, integrity: string, repositor
     predicate?: { buildDefinition?: { externalParameters?: { workflow?: { repository?: string; path?: string } } } };
   };
   const expectedDigest = Buffer.from(integrity.replace(/^sha512-/, ''), 'base64').toString('hex');
-  const expectedName = `pkg:npm/${PACKAGE}@${version}`;
+  const expectedName = provenanceSubject(version);
   if (!statement.subject?.some((s) => s.name === expectedName && s.digest?.sha512 === expectedDigest)) throw new UserError(`provenance does not match the published tarball of ${expectedName}`);
   const workflow = statement.predicate?.buildDefinition?.externalParameters?.workflow;
   const built = workflow?.repository?.replace(/\.git$/, '');
@@ -72,7 +74,7 @@ export function npmSource(deps: { exec: Exec; repository: string; fetch?: typeof
 
   const versionDoc = async (tag: string): Promise<VersionDoc | undefined> => {
     const registry = (await run(exec, 'npm', ['config', 'get', 'registry'])).trim().replace(/\/?$/, '/');
-    const res = await get(`${registry}${PACKAGE}/${tag}`, { signal: AbortSignal.timeout(15_000) });
+    const res = await get(`${registry}${PACKAGE.replace('/', '%2f')}/${tag}`, { signal: AbortSignal.timeout(15_000) });
     if (res.status === 404) return undefined;
     if (!res.ok) throw new UserError(`registry answered ${res.status}`);
     return (await res.json()) as VersionDoc;

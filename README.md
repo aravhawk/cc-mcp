@@ -21,7 +21,7 @@ MCP client ──HTTPS──▶ Cloudflare Tunnel ──▶ cc-mcp (127.0.0.1) �
 You need Node 22+, [Claude Code](https://docs.anthropic.com/en/docs/claude-code) installed for the user that will run the server, and a hostname on Cloudflare.
 
 ```sh
-npm i -g cc-mcp                         # from the npm registry; provides the cc-mcp command
+npm i -g @aravhawk/cc-mcp               # from the npm registry; provides the cc-mcp command
 # or from source (needs pnpm: corepack enable):
 # git clone https://github.com/aravhawk/cc-mcp && cd cc-mcp
 # pnpm install --frozen-lockfile && pnpm build && pnpm link --global

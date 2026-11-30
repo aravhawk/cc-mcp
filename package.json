@@ -1,5 +1,5 @@
 {
-  "name": "cc-mcp",
+  "name": "@aravhawk/cc-mcp",
   "version": "1.0.0",
   "description": "Self-hosted MCP server that runs Claude Code as an async task runner for remote agents",
   "license": "MIT",

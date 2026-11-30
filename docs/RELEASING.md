@@ -1,19 +1,19 @@
 # Releasing
 
-cc-mcp publishes to npm as `cc-mcp` (unscoped) from GitHub Actions with npm trusted publishing over OIDC. There is no `NPM_TOKEN` secret. The trusted publisher on npm is bound to the file name `.github/workflows/publish.yml`, so that file must keep its name. The updater checks the same name in the provenance attestation.
+cc-mcp publishes to npm as `@aravhawk/cc-mcp` (a scoped package; the command it installs is still `cc-mcp`) from GitHub Actions with npm trusted publishing over OIDC. There is no `NPM_TOKEN` secret. The trusted publisher on npm is bound to the file name `.github/workflows/publish.yml`, so that file must keep its name. The updater checks the same name in the provenance attestation.
 
 ## 1. One-time bootstrap
 
 npm cannot create a new package through OIDC, so the first publish is by hand. You need npm 11.15 or newer and 2FA on your npm account.
 
 ```sh
-# in an empty directory, with a package.json that has only name "cc-mcp" and version "0.0.0"
+# in an empty directory, with a package.json that has only name "@aravhawk/cc-mcp" and version "0.0.0"
 npm publish --access public
-npm trust github cc-mcp --file publish.yml --repo aravhawk/cc-mcp
-npm deprecate cc-mcp@0.0.0 "placeholder"
+npm trust github @aravhawk/cc-mcp --file publish.yml --repo aravhawk/cc-mcp --allow-publish
+npm deprecate @aravhawk/cc-mcp@0.0.0 "placeholder"
 ```
 
-This publishes nothing from the repository. After it, only the workflow can publish.
+Current npm requires `--allow-publish` on `npm trust`; without it the trust relationship cannot publish. This publishes nothing from the repository. After it, only the workflow can publish.
 
 ## 2. Every release after that
 
