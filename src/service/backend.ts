@@ -1,6 +1,7 @@
 import { mkdir, rm, writeFile, access } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { UserError } from '../errors.js';
+import { sleep } from '../util/fs.js';
 import { LAUNCHD_LABEL, renderLaunchdPlist, renderSystemdUnit, SERVICE_NAME, type UnitSpec } from './units.js';
 
 export interface ExecResult {
@@ -43,6 +44,8 @@ export interface BackendDeps {
   uid: number;
   exec: Exec;
   stream: (cmd: string, args: string[]) => Promise<number>;
+  /** Base delay between launchctl bootstrap attempts. */
+  retryMs?: number;
 }
 
 const exists = (path: string) => access(path).then(() => true, () => false);
@@ -110,7 +113,7 @@ function systemdBackend({ home, user, exec, stream }: BackendDeps): ServiceBacke
   };
 }
 
-function launchdBackend({ home, uid, exec, stream }: BackendDeps): ServiceBackend {
+function launchdBackend({ home, uid, exec, stream, retryMs = 500 }: BackendDeps): ServiceBackend {
   const plist = join(home, 'Library', 'LaunchAgents', `${LAUNCHD_LABEL}.plist`);
   const logFile = join(home, 'Library', 'Logs', 'cc-mcp', 'cc-mcp.log');
   const domain = `gui/${uid}`;
@@ -123,7 +126,13 @@ function launchdBackend({ home, uid, exec, stream }: BackendDeps): ServiceBacken
       await mkdir(dirname(logFile), { recursive: true });
       await writeFile(plist, renderLaunchdPlist(spec, logFile));
       await exec('launchctl', ['bootout', target]);
-      must(await exec('launchctl', ['bootstrap', domain, plist]), 'launchctl bootstrap');
+      // bootout returns before the old job is gone, and bootstrap fails with "Input/output error" until it is.
+      let bootstrapped = await exec('launchctl', ['bootstrap', domain, plist]);
+      for (let attempt = 1; bootstrapped.code !== 0 && attempt < 5; attempt += 1) {
+        await sleep(retryMs * attempt);
+        bootstrapped = await exec('launchctl', ['bootstrap', domain, plist]);
+      }
+      must(bootstrapped, 'launchctl bootstrap');
       must(await exec('launchctl', ['kickstart', '-k', target]), 'launchctl kickstart');
       return { definition: plist, notes: ['launchd starts user agents when you log in. For a Mac that boots unattended, enable automatic login.'] };
     },

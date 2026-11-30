@@ -20,8 +20,8 @@ Both run `<CC_MCP_HOME>/app/current/dist/cli.js serve`, where `current` is a sym
 
 ## Configuration
 
-The service reads `~/.config/cc-mcp/env` (override with `CC_MCP_ENV_FILE`) at start, and so does every `cc-mcp` command, so `doctor` and `token` see what the server sees. Real environment variables win over the file. Keep it mode 600: it can hold `CLAUDE_CODE_OAUTH_TOKEN`.
+The service reads `~/.config/cc-mcp/env` (override with `CC_MCP_ENV_FILE`) at start, and so does every `cc-mcp` command, so `doctor` and `token` see what the server sees. Real environment variables win over the file for commands you run, but the service sees only the file and the unit's own `PATH`, so a `CLAUDE_CODE_OAUTH_TOKEN` exported in `~/.profile` does not reach it. `setup` offers to copy it into the file, and `doctor` warns when it is missing there. Keep the file mode 600.
 
 ## Shutdown and restarts
 
-On SIGTERM the server stops accepting connections, lets in-flight requests finish for up to 10 s, then exits. Task runners are separate processes and keep going; the next start re-adopts them, and a task whose runner died with the machine is marked `failed` (`runner_lost`) and can be resumed with `send_message`. A client in the middle of `wait_task` just calls it again.
+On SIGTERM the server stops accepting connections, lets in-flight requests finish for up to 10 s, then exits. Task runners are separate processes and keep going; the next start re-adopts them, and a task whose runner died with the machine is marked `failed` (`runner_lost`) and can be resumed with `send_message`. Before cc-mcp signals a recorded pid it checks that the process's command line still belongs to that task, so a pid reused after a reboot is never killed. A client in the middle of `wait_task` just calls it again.

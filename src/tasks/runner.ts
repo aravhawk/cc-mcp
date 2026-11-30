@@ -1,6 +1,5 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { createWriteStream, existsSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
@@ -13,6 +12,13 @@ import type { TaskMeta, TaskState } from './types.js';
 
 const execFileAsync = promisify(execFile);
 const MAX_STDERR_LOG_BYTES = 1_000_000;
+const USAGE_LIMIT = /usage limit|hit your (?:\w+ )?limit/i;
+
+/** Subscription limits fail a turn, not the task for good: say so, with the reset time when Claude Code gives one. */
+function usageLimitError(reason: string): string {
+  const text = reason.replace(/\|(\d{10})\b/, (_, epoch: string) => ` (resets ${new Date(Number(epoch) * 1000).toISOString()})`);
+  return `${text}. The session is kept: resume it with send_message once the limit resets.`;
+}
 
 export interface RunnerOptions {
   taskDir: string;
@@ -90,7 +96,6 @@ class TaskRunner {
     process.on('SIGTERM', onSignal);
     process.on('SIGINT', onSignal);
 
-    await rm(this.store.cancelMarker(this.id), { force: true });
     await this.store.updateStatus(this.id, (s) => {
       s.state = 'running';
       s.runnerPid = process.pid;
@@ -123,6 +128,7 @@ class TaskRunner {
 
   private async loop(): Promise<void> {
     for (;;) {
+      if (this.cancelRequested || existsSync(this.store.cancelMarker(this.id))) return this.finish('cancelled');
       const messages = await this.takeInbox();
       if (messages.length === 0) {
         // Re-check under the status lock so a message that lands now still gets its turn.
@@ -309,6 +315,7 @@ class TaskRunner {
     if (outcome !== 'failed') return { outcome };
     const reason =
       spawnError || lastResult?.result || (stderrTail.trim() ? stderrTail.trim().split('\n').slice(-3).join(' | ') : `claude exited with code ${exitCode}`);
+    if (!spawnError && USAGE_LIMIT.test(reason)) return { outcome, error: safeError(usageLimitError(reason)).slice(0, 2000), stopReason: 'usage_limit' };
     return {
       outcome,
       error: safeError(reason).slice(0, 2000),

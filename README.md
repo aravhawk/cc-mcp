@@ -68,7 +68,7 @@ Off by default. Set `CC_MCP_ALLOWED_ROOTS` and clients can pass a `path` inside 
 
 ## Configuration
 
-Everything is an `CC_MCP_*` environment variable, and invalid values stop startup with a message naming the variable. A typical env file:
+Everything is a `CC_MCP_*` environment variable, and invalid values stop startup with a message naming the variable. A typical env file:
 
 ```sh
 CC_MCP_PUBLIC_URL=https://cc.example.com

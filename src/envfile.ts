@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -12,11 +12,9 @@ export function parseEnv(text: string): Record<string, string> {
   for (const line of text.split(/\r?\n/)) {
     const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
     if (!match) continue;
-    let value = match[2]!;
-    const quote = value[0];
-    if ((quote === '"' || quote === "'") && value.length > 1 && value.endsWith(quote)) value = value.slice(1, -1);
-    else value = value.replace(/\s+#.*$/, '');
-    values[match[1]!] = value;
+    const value = match[2]!;
+    const quoted = /^(["'])(.*?)\1(?:\s+#.*)?$/.exec(value);
+    values[match[1]!] = quoted ? quoted[2]! : value.replace(/\s+#.*$/, '');
   }
   return values;
 }
@@ -38,16 +36,39 @@ export function loadEnvFile(env: NodeJS.ProcessEnv = process.env, file = envFile
   return file;
 }
 
+/** Written beside the file and renamed over it, so a power cut never leaves a half-written config. Always mode 0600. */
+function writePrivate(file: string, text: string): void {
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, text, { mode: 0o600 });
+  renameSync(tmp, file);
+}
+
+const keyLine = (keys: string[]) => new RegExp(`^\\s*(export\\s+)?(${keys.join('|')})\\s*=`);
+
+/** Quotes a value only when parseEnv would otherwise read it differently. */
+function formatValue(key: string, value: string): string {
+  if (/[\r\n]/.test(value)) throw new Error(`${key} cannot contain a line break`);
+  if (!/\s#|^\s|\s$|^["']/.test(value)) return value;
+  if (!value.includes("'")) return `'${value}'`;
+  return `"${value}"`;
+}
+
 /** Sets keys in place, keeping comments and unrelated lines. The file stays private because it can hold a Claude token. */
 export function setEnvValues(file: string, values: Record<string, string>): void {
   const lines = (readEnvFile(file) ?? '').split('\n');
   if (lines.at(-1) === '') lines.pop();
   for (const [key, value] of Object.entries(values)) {
-    const at = lines.findIndex((line) => new RegExp(`^\\s*(export\\s+)?${key}\\s*=`).test(line));
-    if (at >= 0) lines[at] = `${key}=${value}`;
-    else lines.push(`${key}=${value}`);
+    const line = `${key}=${formatValue(key, value)}`;
+    const at = lines.findIndex((l) => keyLine([key]).test(l));
+    if (at >= 0) lines[at] = line;
+    else lines.push(line);
   }
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  writeFileSync(file, lines.join('\n') + '\n', { mode: 0o600 });
-  chmodSync(file, 0o600);
+  writePrivate(file, lines.join('\n') + '\n');
+}
+
+export function removeEnvValues(file: string, keys: string[]): void {
+  const text = readEnvFile(file);
+  if (text === undefined) return;
+  writePrivate(file, text.split('\n').filter((line) => !keyLine(keys).test(line)).join('\n'));
 }

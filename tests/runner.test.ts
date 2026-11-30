@@ -1,9 +1,14 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { loadConfig } from '../src/config.js';
+import { createLogger } from '../src/log.js';
 import { runTask } from '../src/tasks/runner.js';
+import { Scheduler } from '../src/tasks/scheduler.js';
+import { processMatches } from '../src/util/process.js';
 import { TaskStore } from '../src/tasks/store.js';
 import type { TaskMeta, TaskStatus } from '../src/tasks/types.js';
 import { fakeClaude, startTestServer, waitFor, type TestServer } from './helpers.js';
@@ -124,6 +129,61 @@ describe('detached runner', () => {
     const final = (await store.getStatus(id))!;
     expect(final.state).toBe('failed');
     expect(final.error).toContain('not found');
+  });
+});
+
+describe('runner edge cases', () => {
+  async function queued(prompt: string, seed: string) {
+    const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'cc-mcp-runner-')));
+    const store = new TaskStore(dataDir);
+    const cwd = join(dataDir, 'work');
+    mkdirSync(cwd);
+    const id = `t_00000000${seed}abc`;
+    const now = new Date().toISOString();
+    const meta: TaskMeta = {
+      id, owner: 'x', tags: [], prompt, workspace: 'research', cwd, model: 'opus', effort: 'high',
+      allowedTools: [], maxMinutes: 1, sessionId: randomUUID(), createdAt: now,
+    };
+    const status: TaskStatus = { state: 'queued', queuedAt: now, updatedAt: now, sessionEstablished: false, turns: 0, costUsd: 0, eventCount: 0 };
+    await store.create(meta, status, { text: prompt, interrupt: false, from: 'x', ts: now });
+    return { store, id, dataDir };
+  }
+
+  it('reports a subscription limit as such, with the reset time and how to continue', async () => {
+    const { store, id } = await queued('USAGE_LIMIT', '03');
+    await runTask({ taskDir: store.dir(id), claudeBin: fakeClaude });
+    const final = (await store.getStatus(id))!;
+    expect(final).toMatchObject({ state: 'failed', stopReason: 'usage_limit' });
+    expect(final.error).toContain('resets 2026-01-01T00:00:00.000Z');
+    expect(final.error).toContain('send_message');
+  });
+
+  it('honours a cancel that lands before the runner starts, without running Claude Code', async () => {
+    const { store, id } = await queued('never run', '04');
+    await store.setCancelMarker(id);
+    await runTask({ taskDir: store.dir(id), claudeBin: '/nonexistent/claude' });
+    expect(await store.getStatus(id)).toMatchObject({ state: 'cancelled', turns: 0 });
+  });
+
+  it('never kills a process that merely inherited a dead runner\'s pid', async () => {
+    const { store, id, dataDir } = await queued('lost', '05');
+    const bystander = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
+    try {
+      await store.updateStatus(id, (s) => {
+        s.state = 'running';
+        s.runnerPid = bystander.pid;
+        s.claudePid = bystander.pid;
+        s.heartbeatAt = new Date(Date.now() - 3_600_000).toISOString();
+      });
+      const scheduler = new Scheduler(loadConfig({ CC_MCP_HOME: dataDir }), store, createLogger('silent'), { staleHeartbeatMs: 10 });
+      await scheduler.start();
+      await waitFor(async () => (await store.getStatus(id))?.state === 'failed');
+      scheduler.stop();
+      expect(processMatches(bystander.pid, 'setTimeout')).toBe(true);
+      expect(bystander.exitCode).toBeNull();
+    } finally {
+      bystander.kill('SIGKILL');
+    }
   });
 });
 

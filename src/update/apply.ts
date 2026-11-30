@@ -3,7 +3,9 @@ import { join, relative, sep } from 'node:path';
 import type { Config } from '../config.js';
 import type { ServiceBackend } from '../service/backend.js';
 import { waitHealthy } from '../service/health.js';
+import { UserError } from '../errors.js';
 import { withLock } from '../util/fs.js';
+import { isStable } from '../util/version.js';
 import { currentTarget, pointCurrent, updateState, type AppPaths } from './install.js';
 import type { ReleaseSource } from './sources.js';
 
@@ -39,7 +41,12 @@ export async function applyUpdate(deps: ApplyDeps, version: string): Promise<'up
   const { paths, source, backend, config, audit, say } = deps;
   const timeoutMs = deps.healthTimeoutMs ?? 60_000;
   const healthy = deps.healthy ?? waitHealthy;
+  if (!isStable(version)) throw new UserError(`not a release version: "${version}"`);
 
+  const locked = (err: unknown) => {
+    if ((err as Error).message.startsWith('timed out waiting for lock')) throw new UserError('another update is already running; see app/update.log');
+    throw err;
+  };
   return withLock(join(paths.dir, 'update'), async () => {
     const stageDir = join(paths.releases, `.stage-${process.pid}`);
     const releaseDir = join(paths.releases, version);
@@ -86,9 +93,10 @@ export async function applyUpdate(deps: ApplyDeps, version: string): Promise<'up
     if (!previous) throw new Error(`${reason}, and there is no previous release to roll back to`);
     await pointCurrent(paths, previous);
     await backend.restart().catch(() => undefined);
-    await healthy(config, { timeoutMs });
+    const recovered = await healthy(config, { timeoutMs });
     await updateState(paths, (state) => void (state.failed = { version, at: new Date().toISOString(), reason: reason! }));
-    audit.log('update_rolled_back', { version, reason });
+    audit.log('update_rolled_back', { version, reason, recovered });
+    if (!recovered) say('The previous version is not answering either: check "cc-mcp service logs"');
     return 'rolled_back';
-  }, { timeoutMs: 1000, staleMs: 3_600_000 });
+  }, { timeoutMs: 1000, staleMs: 3_600_000 }).catch(locked);
 }

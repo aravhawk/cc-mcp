@@ -1,15 +1,17 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { userInfo } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { AuditLog } from '../audit.js';
-import { AuthStore } from '../auth/store.js';
-import { loadConfig, type Config } from '../config.js';
-import { envFilePath, setEnvValues } from '../envfile.js';
+import { AuthStore, isValidLabel, LABEL_RULE } from '../auth/store.js';
+import { parseConfig, type Config } from '../config.js';
+import { envFilePath, parseEnv, removeEnvValues, setEnvValues } from '../envfile.js';
 import { UserError } from '../errors.js';
 import type { ServiceBackend } from '../service/backend.js';
 import { systemBackend, systemExec } from '../service/system.js';
-import { join } from 'node:path';
-import { userInfo } from 'node:os';
 import { parseDuration } from '../util/duration.js';
+import { parsePublicUrl } from '../util/url.js';
 import { installService } from './service.js';
 import { formatChecks, runDoctor } from './doctor.js';
 
@@ -37,48 +39,159 @@ export interface SetupDeps {
 
 const step = (n: number, title: string) => `\n${n}/5 ${title}`;
 
+/** The value as it will be stored: public URLs are normalised, everything else is kept as typed. */
+const storable = (key: string, value: string): string => {
+  if (key !== 'CC_MCP_PUBLIC_URL') return value;
+  const parsed = parsePublicUrl(value);
+  return parsed.ok ? parsed.url : value;
+};
+
+const readEnvValues = (file: string): Record<string, string> => parseEnv(existsSync(file) ? readFileSync(file, 'utf8') : '');
+
+/**
+ * A bad value in the env file must never lock the wizard out of fixing it. Loads leniently, then walks the
+ * problems one at a time: take the flag that replaces it or ask for a new value (blank removes the line), check it,
+ * and only then write it.
+ */
+async function repairConfig(env: NodeJS.ProcessEnv, file: string, deps: Pick<SetupDeps, 'out' | 'prompt'>, yes: boolean, fromFlags: Record<string, string> = {}): Promise<Config> {
+  for (;;) {
+    const { config, problems } = parseConfig(env);
+    const problem = problems[0];
+    if (!problem) return config;
+
+    deps.out(`  ✖ ${problem.message}`);
+    const stored = readEnvValues(file)[problem.key];
+    if (stored === undefined || env[problem.key] !== stored) {
+      throw new UserError(`${problem.key} is set in the environment, not in ${file}. Correct or unset it there, then rerun setup.`);
+    }
+    const flag = fromFlags[problem.key];
+    if (flag === undefined && yes) throw new UserError(`Fix the ${problem.key} line in ${file}, or rerun setup without --yes to be asked.`);
+
+    const answer = flag ?? (await deps.prompt.ask(`New value for ${problem.key} (blank removes the line)`, ''));
+    if (!answer) {
+      removeEnvValues(file, [problem.key]);
+      delete env[problem.key];
+      deps.out(`  removed ${problem.key} from ${file}`);
+      continue;
+    }
+    const value = storable(problem.key, answer);
+    const still = parseConfig({ ...env, [problem.key]: value }).problems.find((p) => p.key === problem.key);
+    if (still) {
+      if (flag !== undefined) throw new UserError(still.message);
+      deps.out(`  ✖ ${still.message}`);
+      continue;
+    }
+    setEnvValues(file, { [problem.key]: value });
+    env[problem.key] = value;
+    deps.out(`  fixed ${problem.key}`);
+  }
+}
+
+/**
+ * The service reads only the env file, so settings that exist just in this shell (typically CLAUDE_CODE_OAUTH_TOKEN
+ * from "claude setup-token" in ~/.profile) would silently be missing there. Offer to save the token; name the rest.
+ */
+async function keepShellSettings(env: NodeJS.ProcessEnv, file: string, deps: Pick<SetupDeps, 'out' | 'prompt'>, yes: boolean): Promise<void> {
+  const saved = readEnvValues(file);
+  const passedByUnit = new Set(['CC_MCP_HOME', 'CC_MCP_ENV_FILE']);
+  const shellOnly = Object.keys(env)
+    .filter((key) => (key === 'CLAUDE_CODE_OAUTH_TOKEN' || key.startsWith('CC_MCP_')) && !passedByUnit.has(key))
+    .filter((key) => env[key]?.trim() && saved[key] !== env[key])
+    .sort();
+  if (shellOnly.includes('CLAUDE_CODE_OAUTH_TOKEN') && !yes) {
+    const answer = await deps.prompt.ask(`CLAUDE_CODE_OAUTH_TOKEN is set in this shell but not in ${file}, so the service would run without it. Save it there (mode 600)? [Y/n]`, 'y');
+    if (/^(y(es)?)?$/i.test(answer.trim())) {
+      setEnvValues(file, { CLAUDE_CODE_OAUTH_TOKEN: env.CLAUDE_CODE_OAUTH_TOKEN! });
+      shellOnly.splice(shellOnly.indexOf('CLAUDE_CODE_OAUTH_TOKEN'), 1);
+      deps.out(`  saved CLAUDE_CODE_OAUTH_TOKEN to ${file}`);
+    }
+  }
+  if (shellOnly.length > 0) deps.out(`  ! set in this shell but not in ${file}, so the service will not see them: ${shellOnly.join(', ')}. Add them to the file.`);
+}
+
+/** Asks until the answer is acceptable; a blank answer means "skip" when allowed. */
+async function askValid<T>(deps: Pick<SetupDeps, 'out' | 'prompt'>, question: string, fallback: string, check: (answer: string) => { ok: true; value: T } | { ok: false; reason: string }): Promise<T> {
+  for (;;) {
+    const checked = check(await deps.prompt.ask(question, fallback));
+    if (checked.ok) return checked.value;
+    deps.out(`  ✖ ${checked.reason}`);
+  }
+}
+
 /**
  * Walks a new machine from nothing to a running, boot-persistent server: Claude check, public URL, first token,
- * service, tunnel guidance. Every step is safe to rerun and skips what already exists.
+ * service, tunnel guidance. Input is validated before anything is written, and every step is safe to rerun.
  */
 export async function runSetup(opts: SetupOptions, deps: SetupDeps): Promise<boolean> {
   const { out, prompt, env } = deps;
-  const reload = (): Config => loadConfig(env);
-  let config = reload();
+  const file = envFilePath(env);
+
+  const flagUrl = opts.publicUrl?.trim() ? parsePublicUrl(opts.publicUrl) : undefined;
+  if (flagUrl && !flagUrl.ok) throw new UserError(`--public-url: ${flagUrl.reason}`);
+  if (opts.label !== undefined && !isValidLabel(opts.label)) throw new UserError(`--label must be ${LABEL_RULE}`);
+  if (opts.expires) {
+    try {
+      parseDuration(opts.expires);
+    } catch (err) {
+      throw new UserError(`--expires: ${(err as Error).message}`);
+    }
+  }
+
+  const problemsAtStart = parseConfig(env).problems.length > 0;
+  if (problemsAtStart) out('Your configuration has a problem, which setup can fix:');
+  let config = await repairConfig(env, file, deps, opts.yes, flagUrl?.ok ? { CC_MCP_PUBLIC_URL: flagUrl.url } : {});
 
   out(step(1, 'Claude Code'));
   for (let attempt = 0; ; attempt += 1) {
     const checks = await runDoctor(config, { env, backend: deps.backend });
     const claude = checks.filter((c) => c.name.startsWith('claude'));
     const broken = claude.find((c) => c.status === 'fail');
-    claude.forEach((c) => out(`  ${c.status === 'ok' ? '✔' : '✖'} ${c.name}: ${c.detail}`));
+    claude.forEach((c) => out(`  ${{ ok: '✔', warn: '!', fail: '✖' }[c.status]} ${c.name}: ${c.detail}`));
     if (!broken) break;
     if (opts.yes || attempt >= 2) throw new UserError(broken.detail);
     await prompt.ask('Fix that in another terminal, then press Enter to re-check', '');
   }
 
   out(step(2, 'Public address'));
-  let publicUrl = opts.publicUrl ?? config.publicUrl;
-  if (!publicUrl && !opts.yes) publicUrl = (await prompt.ask('Public https URL for your tunnel (blank for local only)', '')) || undefined;
+  let publicUrl = flagUrl?.ok ? flagUrl.url : config.publicUrl;
+  if (!publicUrl && !opts.yes) {
+    publicUrl = await askValid<string | undefined>(deps, 'Public hostname for your tunnel, e.g. cc.example.com (blank for local only)', '', (answer) => {
+      if (!answer.trim()) return { ok: true, value: undefined };
+      const parsed = parsePublicUrl(answer);
+      return parsed.ok ? { ok: true, value: parsed.url } : parsed;
+    });
+    if (publicUrl) out(`  using ${publicUrl}`);
+  }
   const values: Record<string, string> = {};
   if (publicUrl) {
     values.CC_MCP_PUBLIC_URL = publicUrl;
     values.CC_MCP_TRUST_PROXY = 'true';
   }
-  if (Object.keys(values).length > 0) {
-    const file = envFilePath(env);
+  // Compared with the file, not the environment: the service reads only the file, so a value exported in this shell
+  // still has to be written.
+  const saved = readEnvValues(file);
+  const unchanged = Object.entries(values).every(([key, value]) => saved[key] === value);
+  if (Object.keys(values).length > 0 && !unchanged) {
     setEnvValues(file, values);
     Object.assign(env, values);
-    config = reload();
+    config = await repairConfig(env, file, deps, opts.yes);
     out(`  wrote ${Object.keys(values).join(', ')} to ${file}`);
-  } else out('  local only: nothing to configure');
+  } else out(publicUrl ? `  ${publicUrl} (already configured)` : '  local only: nothing to configure');
 
   out(step(3, 'Access token'));
   const store = new AuthStore(config.dataDir);
-  const active = (await store.list()).filter((t) => !t.revoked_at);
-  if (active.length > 0 || config.oauth) out(`  ${active.length} token(s) already exist; keeping them`);
+  const now = Date.now();
+  const active = (await store.list()).filter((t) => !t.revoked_at && !(t.expires_at && Date.parse(t.expires_at) <= now));
+  if (active.length > 0) out(`  ${active.length} active token(s) already exist; keeping them`);
+  else if (config.oauth) out('  none needed: OAuth is on, so clients pair with "cc-mcp pair"');
   else {
-    const label = opts.label ?? (opts.yes ? 'client' : await prompt.ask('Name for the client that will connect', 'client'));
+    const label =
+      opts.label ??
+      (opts.yes
+        ? 'client'
+        : await askValid(deps, 'Name for the client that will connect', 'client', (answer) =>
+            isValidLabel(answer) ? { ok: true, value: answer } : { ok: false, reason: `use ${LABEL_RULE}` },
+          ));
     const { token, record } = await store.createToken(label, { expiresInMs: opts.expires ? parseDuration(opts.expires) : undefined });
     new AuditLog(join(config.dataDir, 'audit.log')).log('token_created', { token_id: record.id, token_label: label, via: 'setup', os_user: userInfo().username });
     out(`  token for "${label}" (shown once, store it now):\n\n    ${token}\n`);
@@ -87,6 +200,7 @@ export async function runSetup(opts: SetupOptions, deps: SetupDeps): Promise<boo
   out(step(4, 'Background service'));
   if (!opts.installService) out('  skipped (--no-service). Start it with: cc-mcp serve');
   else {
+    await keepShellSettings(env, file, deps, opts.yes);
     const installed = await installService(config, deps.backend, deps.healthTimeoutMs);
     out(`  ${installed.definition}`);
     out(installed.healthy ? `  running on ${config.host}:${config.port}, restarts on failure, starts at boot` : '  started, but /healthz is not answering yet: cc-mcp service logs');

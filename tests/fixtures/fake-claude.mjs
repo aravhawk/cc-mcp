@@ -47,6 +47,10 @@ if (sleep) {
   await new Promise((r) => setTimeout(r, Number(sleep[1])));
 }
 if (prompt.includes('STDERR_SECRET')) process.stderr.write('auth failed for ccm_' + 'A'.repeat(43) + ' and ' + ['sk', 'ant', 'oat01', 'abcdefghijkl'].join('-') + '\n');
+if (prompt.includes('USAGE_LIMIT')) {
+  out({ type: 'result', subtype: 'success', is_error: true, result: 'Claude AI usage limit reached|1767225600', session_id: session, total_cost_usd: 0, num_turns: 0 });
+  process.exit(1);
+}
 if (prompt.includes('FAIL')) {
   out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'boom: simulated failure', session_id: session, total_cost_usd: 0.01, num_turns: 1 });
   process.exit(1);

@@ -5,7 +5,7 @@ Under the service, cc-mcp checks for a newer release two minutes after it starts
 ```sh
 cc-mcp update --check       # running version, latest release, policy, and what would happen
 cc-mcp update               # apply the next update now
-cc-mcp update --to 0.3.1    # a specific version (also how you go back)
+cc-mcp update --to 0.3.1    # a specific x.y.z version (also how you go back)
 ```
 
 ## How an update runs
@@ -38,4 +38,5 @@ Only plain `x.y.z` versions count (no prereleases). An install that is neither o
 
 - Updates move the code the **service** runs. The `cc-mcp` command on your PATH is whatever you installed; `service status` shows the running version.
 - The npm path has not run against the real registry yet because cc-mcp is not published. It is tested with a stubbed registry and a real server process.
+- npm installs resolve the release's dependencies within its `package.json` ranges at install time; only cc-mcp's own tarball is tied to provenance. Git installs use the tag's lockfile.
 - If a new release changes how task files are stored, old runners keep running their old code against them. Releases that do that will say so in the changelog.

@@ -4,8 +4,8 @@ import { arch, homedir, platform } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { AuthStore } from '../auth/store.js';
-import { loadConfig, type Config } from '../config.js';
-import { envFilePath } from '../envfile.js';
+import { parseConfig, type Config, type ConfigProblem } from '../config.js';
+import { envFilePath, parseEnv } from '../envfile.js';
 import type { ServiceBackend } from '../service/backend.js';
 import { isHealthy } from '../service/health.js';
 import { systemBackend, systemExec } from '../service/system.js';
@@ -26,6 +26,8 @@ export interface DoctorOptions {
   env?: NodeJS.ProcessEnv;
   home?: string;
   backend?: ServiceBackend;
+  /** From parseConfig: bad settings are reported as failures instead of stopping the report. */
+  problems?: ConfigProblem[];
 }
 
 function run(bin: string, args: string[], env: Record<string, string>, opts: { timeout?: number; input?: string } = {}) {
@@ -68,6 +70,10 @@ export async function runDoctor(config: Config, opts: DoctorOptions = {}): Promi
   const add = (name: string, status: Check['status'], detail: string) => checks.push({ name, status, detail });
   const childEnv = buildChildEnv(env, config.passEnv);
 
+  for (const problem of opts.problems ?? []) {
+    add('config', 'fail', `${problem.message}. Fix it in ${envFilePath(env)} or run "cc-mcp setup" to be walked through it.`);
+  }
+
   const nodeMajor = Number(process.versions.node.split('.')[0]);
   add('node', nodeMajor >= 22 ? 'ok' : 'fail', `v${process.versions.node}${nodeMajor >= 22 ? '' : ' (Node 22 or newer is required)'}`);
   add('platform', 'ok', `${platform()} ${arch()}`);
@@ -82,8 +88,12 @@ export async function runDoctor(config: Config, opts: DoctorOptions = {}): Promi
     add('claude binary', tooOld ? 'warn' : 'ok', `${version.stdout.trim()}${tooOld ? ` (developed against >= ${MIN_CLAUDE_VERSION})` : ''}`);
   }
 
+  const envFile = envFilePath(env);
+  const envText = await readFile(envFile, 'utf8').catch(() => '');
   if (childEnv.CLAUDE_CODE_OAUTH_TOKEN) {
-    add('claude auth', 'ok', 'CLAUDE_CODE_OAUTH_TOKEN is set (claude setup-token) and will be passed to tasks');
+    const shellOnly = env.CC_MCP_SERVICE !== '1' && parseEnv(envText).CLAUDE_CODE_OAUTH_TOKEN !== childEnv.CLAUDE_CODE_OAUTH_TOKEN;
+    if (shellOnly) add('claude auth', 'warn', `CLAUDE_CODE_OAUTH_TOKEN is set in this shell but not in ${envFile}, and the service reads only that file: add it there (or rerun "cc-mcp setup")`);
+    else add('claude auth', 'ok', 'CLAUDE_CODE_OAUTH_TOKEN is set (claude setup-token) and will be passed to tasks');
   } else if (claudeOk) {
     const auth = await run(config.claudeBin, ['auth', 'status'], childEnv);
     if (auth.code === 0) add('claude auth', 'ok', 'logged in via claude login');
@@ -124,7 +134,6 @@ export async function runDoctor(config: Config, opts: DoctorOptions = {}): Promi
   add('allowed roots', broad.length ? 'warn' : 'ok', config.allowedRoots.length ? (broad.length ? `too broad: ${broad.join(', ')}` : config.allowedRoots.join(', ')) : 'none (research mode only)');
   if (config.repoUrlHosts.length) add('repo_url', 'warn', `enabled for ${config.repoUrlHosts.join(', ')}`);
 
-  const envFile = envFilePath(env);
   const envStat = await stat(envFile).catch(() => undefined);
   if (!envStat) add('env file', 'ok', `none at ${envFile} (settings come from the process environment)`);
   else if (envStat.mode & 0o077) add('env file', 'warn', `${envFile} is readable by other users and may hold a Claude token: chmod 600 it`);
@@ -178,7 +187,8 @@ export function formatChecks(checks: Check[]): string {
 
 export async function doctorCommand(args: string[]): Promise<void> {
   const { values } = parseArgs({ args, options: { live: { type: 'boolean' }, json: { type: 'boolean' } } });
-  const checks = await runDoctor(loadConfig(), { live: values.live });
+  const { config, problems } = parseConfig(process.env);
+  const checks = await runDoctor(config, { live: values.live, problems });
   process.stdout.write((values.json ? JSON.stringify(checks, null, 2) : formatChecks(checks)) + '\n');
   if (checks.some((c) => c.status === 'fail')) process.exit(1);
 }

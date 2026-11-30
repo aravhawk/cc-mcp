@@ -31,6 +31,15 @@ class OAuthError extends Error {
   }
 }
 
+/** RFC 6749 2.3.1 form-encodes Basic credentials; a malformed escape is just a credential that will not match. */
+function formDecode(value: string): string {
+  try {
+    return decodeURIComponent(value.replace(/\+/g, ' '));
+  } catch {
+    return value;
+  }
+}
+
 function sha256B64Url(value: string): string {
   return createHash('sha256').update(value).digest('base64url');
 }
@@ -276,8 +285,8 @@ export class OAuthService {
     const basic = /^Basic\s+(.+)$/i.exec(req.headers.authorization ?? '');
     if (basic) {
       const [id, ...rest] = Buffer.from(basic[1] as string, 'base64').toString('utf8').split(':');
-      clientId = decodeURIComponent(id ?? '');
-      secret = decodeURIComponent(rest.join(':'));
+      clientId = formDecode(id ?? '');
+      secret = formDecode(rest.join(':'));
     }
     const client = (await this.store.read()).clients.find((c) => c.client_id === clientId);
     const failed = (reason: string): never => {

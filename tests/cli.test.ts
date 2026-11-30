@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,11 +11,12 @@ import { fakeClaude, root } from './helpers.js';
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'cc-mcp-cli-')));
 afterAll(async () => rm(home, { recursive: true, force: true }));
 
-const cli = (...args: string[]) =>
+const cliWith = (extraEnv: Record<string, string>, ...args: string[]) =>
   spawnSync(process.execPath, [join(root, 'dist/cli.js'), ...args], {
-    env: { PATH: process.env.PATH, HOME: home, CC_MCP_HOME: home, CC_MCP_CLAUDE_BIN: fakeClaude },
+    env: { PATH: process.env.PATH, HOME: home, CC_MCP_HOME: home, CC_MCP_CLAUDE_BIN: fakeClaude, ...extraEnv },
     encoding: 'utf8',
   });
+const cli = (...args: string[]) => cliWith({}, ...args);
 
 describe('cc-mcp CLI', () => {
   it('prints a version and help', () => {
@@ -46,6 +47,15 @@ describe('cc-mcp CLI', () => {
     expect(cli('token', 'create', '--label', 'bad/label').status).toBe(1);
   });
 
+  it('refuses an update target or a log length that is not what it looks like', () => {
+    const update = cli('update', '--to', '../../data');
+    expect(update.status).toBe(1);
+    expect(update.stderr).toContain('--to takes a release version');
+    const logs = cli('service', 'logs', '-n', 'lots');
+    expect(logs.status).toBe(1);
+    expect(logs.stderr).toContain('--lines takes a positive whole number');
+  });
+
   it('lists pending pairing requests and refuses non-interactive approval without --yes', () => {
     expect(cli('pair').stdout).toContain('no pending');
     expect(cli('pair', 'ABCD-EFGH', '--yes').status).toBe(1);
@@ -62,12 +72,55 @@ describe('cc-mcp CLI', () => {
     const noAuth = await runDoctor(config, { env: { PATH: process.env.PATH, FAKE_CLAUDE_AUTH: 'no' } });
     expect(noAuth.find((c) => c.name === 'claude auth')?.status).toBe('fail');
 
-    const withToken = await runDoctor(config, { env: { PATH: process.env.PATH, FAKE_CLAUDE_AUTH: 'no', CLAUDE_CODE_OAUTH_TOKEN: 'abc' } });
-    expect(withToken.find((c) => c.name === 'claude auth')?.detail).toContain('setup-token');
+    const underService = await runDoctor(config, { env: { PATH: process.env.PATH, FAKE_CLAUDE_AUTH: 'no', CLAUDE_CODE_OAUTH_TOKEN: 'abc', CC_MCP_SERVICE: '1' } });
+    expect(underService.find((c) => c.name === 'claude auth')?.detail).toContain('setup-token');
+    const shellOnly = await runDoctor(config, { env: { PATH: process.env.PATH, FAKE_CLAUDE_AUTH: 'no', CLAUDE_CODE_OAUTH_TOKEN: 'abc', CC_MCP_ENV_FILE: join(home, 'no-env') } });
+    expect(shellOnly.find((c) => c.name === 'claude auth')).toMatchObject({ status: 'warn', detail: expect.stringContaining('the service reads only that file') });
 
     const missing = await runDoctor(loadConfig({ CC_MCP_HOME: home, CC_MCP_CLAUDE_BIN: '/nonexistent/claude' }), { env: { PATH: process.env.PATH } });
     expect(missing.find((c) => c.name === 'claude binary')?.status).toBe('fail');
     expect(cli('doctor', '--json').status).toBe(0);
+  });
+
+  describe('with an invalid setting', () => {
+    const brokenEnv = () => {
+      const file = join(mkdtempSync(join(home, 'broken-')), 'env');
+      writeFileSync(file, 'CC_MCP_PORT=eighty\nCC_MCP_PUBLIC_URL=http://cc.example.com\n');
+      return { CC_MCP_ENV_FILE: file, CC_MCP_HOME: join(home, 'broken-home') };
+    };
+
+    it('doctor still runs, names every bad key and fails', () => {
+      const out = cliWith(brokenEnv(), 'doctor');
+      expect(out.status).toBe(1);
+      expect(out.stdout).toContain('✖ config');
+      expect(out.stdout).toContain('CC_MCP_PORT must be a whole number');
+      expect(out.stdout).toContain('CC_MCP_PUBLIC_URL: use https://cc.example.com');
+      expect(out.stdout).toContain('cc-mcp setup');
+      expect(out.stdout).toContain('claude binary');
+    });
+
+    it('other commands point at setup instead of just failing', () => {
+      const out = cliWith(brokenEnv(), 'serve');
+      expect(out.status).toBe(1);
+      expect(out.stderr).toContain('CC_MCP_PUBLIC_URL');
+      expect(out.stderr).toContain('Run "cc-mcp setup" to fix it');
+    });
+
+    it('setup without a terminal names the key and file instead of writing over it', () => {
+      const env = brokenEnv();
+      const out = cliWith(env, 'setup', '--yes', '--no-service');
+      expect(out.status).toBe(1);
+      expect(out.stderr).toContain('Fix the CC_MCP_PUBLIC_URL line in');
+      expect(readFileSync(env.CC_MCP_ENV_FILE, 'utf8')).toContain('CC_MCP_PUBLIC_URL=http://cc.example.com');
+    });
+
+    it('setup accepts a bare hostname and stores the normalised URL', () => {
+      const file = join(mkdtempSync(join(home, 'fresh-')), 'env');
+      const out = cliWith({ CC_MCP_ENV_FILE: file, CC_MCP_HOME: join(home, 'fresh-home') }, 'setup', '--yes', '--no-service', '--public-url', 'cc.aravhawk.com', '--label', 'hark');
+      expect(out.status).toBe(0);
+      expect(readFileSync(file, 'utf8')).toBe('CC_MCP_PUBLIC_URL=https://cc.aravhawk.com\nCC_MCP_TRUST_PROXY=true\n');
+      expect(cliWith({ CC_MCP_ENV_FILE: file }, 'setup', '--yes', '--no-service', '--public-url', 'http://cc.example.com').stderr).toContain('--public-url: use https://cc.example.com');
+    });
   });
 
   describe('trust proxy check', () => {

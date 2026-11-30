@@ -2,7 +2,8 @@ import { mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { loadEnvFile, parseEnv, setEnvValues } from '../src/envfile.js';
+import { readdirSync } from 'node:fs';
+import { loadEnvFile, parseEnv, removeEnvValues, setEnvValues } from '../src/envfile.js';
 
 const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), 'cc-mcp-env-')));
 
@@ -27,6 +28,30 @@ describe('env file', () => {
     writeFileSync(file, readFileSync(file, 'utf8') + '# keep me\nOTHER=1\n');
     setEnvValues(file, { CC_MCP_PUBLIC_URL: 'https://b.example.com', CC_MCP_TRUST_PROXY: 'true' });
     expect(readFileSync(file, 'utf8')).toBe('CC_MCP_PUBLIC_URL=https://b.example.com\n# keep me\nOTHER=1\nCC_MCP_TRUST_PROXY=true\n');
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe('env file quoting', () => {
+  it('reads a quoted value followed by a comment, and keeps a # that does not follow a space', () => {
+    expect(parseEnv('A="https://cc.example.com" # mine\nB=a#b\nC=\'x y\' # z\n')).toEqual({ A: 'https://cc.example.com', B: 'a#b', C: 'x y' });
+  });
+
+  it('writes values that would not read back as typed with quotes, and refuses line breaks', () => {
+    const file = join(tmp(), 'env');
+    const values = { A: 'two words # not a comment', B: ' padded ', C: '"quoted"', D: "it's # here", E: 'plain' };
+    setEnvValues(file, values);
+    expect(parseEnv(readFileSync(file, 'utf8'))).toEqual(values);
+    expect(() => setEnvValues(file, { F: 'one\ntwo' })).toThrow(/line break/);
+  });
+
+  it('removes lines atomically, leaving no temporary files and the file private', () => {
+    const dir = tmp();
+    const file = join(dir, 'env');
+    setEnvValues(file, { A: '1', B: '2' });
+    removeEnvValues(file, ['A']);
+    expect(readFileSync(file, 'utf8')).toBe('B=2\n');
+    expect(readdirSync(dir)).toEqual(['env']);
     expect(statSync(file).mode & 0o777).toBe(0o600);
   });
 });
