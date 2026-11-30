@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes to npm with provenance when a version tag is pushed (git tag v0.1.0 && git push --tags).
+# Publishes to npm with provenance when a version tag is pushed (git tag v1.0.0 && git push --tags).
 # Requires an NPM_TOKEN repository secret. Nothing publishes until a tag is pushed.
 on:
   push:

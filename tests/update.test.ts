@@ -49,7 +49,7 @@ describe('provenance', () => {
 describe('npm source', () => {
   function registry(opts: { attested?: boolean; installedIntegrity?: string; auditCode?: number; repository?: string } = {}) {
     const integrity = integrityOf('tarball');
-    const doc = { version: '0.2.0', dist: { integrity, ...(opts.attested === false ? {} : { attestations: { url: 'https://registry.example/att' } }) } };
+    const doc = { version: '1.0.1', dist: { integrity, ...(opts.attested === false ? {} : { attestations: { url: 'https://registry.example/att' } }) } };
     const calls: string[] = [];
     const exec = async (cmd: string, args: string[], o?: { cwd?: string }): Promise<ExecResult> => {
       calls.push([cmd, ...args].join(' '));
@@ -65,20 +65,20 @@ describe('npm source', () => {
     };
     const fetchStub = (async (url: string) => {
       if (url.endsWith('/att')) return Response.json(attestation(integrity, opts.repository));
-      if (url.endsWith('/latest') || url.endsWith('/0.2.0')) return Response.json(doc);
+      if (url.endsWith('/latest') || url.endsWith('/1.0.1')) return Response.json(doc);
       return new Response('{}', { status: 404 });
     }) as unknown as typeof fetch;
     return { source: npmSource({ exec, repository: REPO, fetch: fetchStub }), calls };
   }
 
   it('reports the latest stable version', async () => {
-    expect(await registry().source.latest()).toBe('0.2.0');
+    expect(await registry().source.latest()).toBe('1.0.1');
   });
 
   it('installs without scripts into a staging prefix and verifies hash, signatures and provenance', async () => {
     const { source, calls } = registry();
     const dir = join(tmp(), 'stage');
-    expect(await source.stage('0.2.0', dir)).toBe(join(dir, 'node_modules/cc-mcp'));
+    expect(await source.stage('1.0.1', dir)).toBe(join(dir, 'node_modules/cc-mcp'));
     expect(calls.find((c) => c.startsWith('npm install'))).toContain('--ignore-scripts');
     expect(calls).toContain('npm audit signatures');
   });
@@ -89,7 +89,7 @@ describe('npm source', () => {
     ['failing signature verification', { auditCode: 1 }, /audit signatures failed/],
     ['provenance from another repository', { repository: 'https://github.com/evil/cc-mcp' }, /evil/],
   ])('refuses a release with %s', async (_name, opts, message) => {
-    await expect(registry(opts).source.stage('0.2.0', join(tmp(), 'stage'))).rejects.toThrow(message);
+    await expect(registry(opts).source.stage('1.0.1', join(tmp(), 'stage'))).rejects.toThrow(message);
   });
 });
 
@@ -98,9 +98,9 @@ describe('git source', () => {
     const exec = async (): Promise<ExecResult> => ({
       code: 0,
       stderr: '',
-      stdout: ['a refs/tags/v0.9.0', 'b refs/tags/v0.10.0', 'c refs/tags/v1.0.0-rc.1', 'd refs/tags/nightly', 'e refs/tags/v0.2.0'].join('\n'),
+      stdout: ['a refs/tags/v1.0.9', 'b refs/tags/v1.0.10', 'c refs/tags/v1.1.0-rc.1', 'd refs/tags/nightly', 'e refs/tags/v1.0.1'].join('\n'),
     });
-    expect(await gitSource({ exec, origin: 'https://github.com/aravhawk/cc-mcp' }).latest()).toBe('0.10.0');
+    expect(await gitSource({ exec, origin: 'https://github.com/aravhawk/cc-mcp' }).latest()).toBe('1.0.10');
   });
 
   it('clones the tag shallowly, installs from the lockfile and builds', async () => {
@@ -110,14 +110,14 @@ describe('git source', () => {
       if (args[0] === 'clone') {
         const dir = args.at(-1)!;
         mkdirSync(join(dir, 'dist'), { recursive: true });
-        writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'cc-mcp', version: '0.2.0' }));
+        writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'cc-mcp', version: '1.0.1' }));
         writeFileSync(join(dir, 'dist/cli.js'), '');
       }
       return { code: 0, stdout: '', stderr: '' };
     };
     const dir = join(tmp(), 'stage');
-    expect(await gitSource({ exec, origin: 'https://example.com/r.git' }).stage('0.2.0', dir)).toBe(dir);
-    expect(calls[0]).toContain('clone --quiet --depth 1 --branch v0.2.0');
+    expect(await gitSource({ exec, origin: 'https://example.com/r.git' }).stage('1.0.1', dir)).toBe(dir);
+    expect(calls[0]).toContain('clone --quiet --depth 1 --branch v1.0.1');
     expect(calls.slice(1).map((c) => c.split(' ').slice(0, 2).join(' '))).toEqual(['npm ci', 'npm run', 'npm prune']);
   });
 
@@ -130,7 +130,7 @@ describe('git source', () => {
       }
       return { code: 0, stdout: '', stderr: '' };
     };
-    await expect(gitSource({ exec, origin: 'x' }).stage('0.2.0', join(tmp(), 's'))).rejects.toThrow(/contains cc-mcp@9.9.9/);
+    await expect(gitSource({ exec, origin: 'x' }).stage('1.0.1', join(tmp(), 's'))).rejects.toThrow(/contains cc-mcp@9.9.9/);
   });
 });
 
@@ -225,24 +225,24 @@ describe('planUpdate', () => {
     const paths = appPaths(tmp());
     if (opts.failed) await updateState(paths, (s) => void (s.failed = { version: opts.failed!, at: 'now', reason: 'unhealthy' }));
     const source: ReleaseSource = { latest: async () => opts.latest, stage: async () => '' };
-    return planUpdate({ pinVersion: opts.pin }, paths, source, { to: opts.to, auto: opts.auto ?? false, running: opts.running ?? '1.0.0' });
+    return planUpdate({ pinVersion: opts.pin }, paths, source, { to: opts.to, auto: opts.auto ?? false, running: opts.running ?? '1.2.0' });
   };
 
   it('targets the latest release when it is newer', async () => {
-    expect(await plan({ latest: '1.1.0' })).toMatchObject({ target: '1.1.0' });
+    expect(await plan({ latest: '1.3.0' })).toMatchObject({ target: '1.3.0' });
   });
   it('does nothing when current, ahead, or nothing is published', async () => {
-    expect((await plan({ latest: '1.0.0' })).target).toBeUndefined();
-    expect((await plan({ latest: '0.9.0' })).target).toBeUndefined();
+    expect((await plan({ latest: '1.2.0' })).target).toBeUndefined();
+    expect((await plan({ latest: '1.1.0' })).target).toBeUndefined();
     expect((await plan({})).reason).toContain('no release');
   });
   it('converges on a pinned version, even an older one, and ignores newer releases', async () => {
-    expect((await plan({ latest: '2.0.0', pin: '0.9.0' })).target).toBe('0.9.0');
-    expect((await plan({ latest: '2.0.0', pin: '1.0.0' })).target).toBeUndefined();
+    expect((await plan({ latest: '2.0.0', pin: '1.0.0' })).target).toBe('1.0.0');
+    expect((await plan({ latest: '2.0.0', pin: '1.2.0' })).target).toBeUndefined();
   });
   it('skips a version that already failed its health check, unless asked explicitly', async () => {
-    expect((await plan({ latest: '1.1.0', failed: '1.1.0', auto: true })).target).toBeUndefined();
-    expect((await plan({ latest: '1.1.0', failed: '1.1.0', auto: false, to: '1.1.0' })).target).toBe('1.1.0');
+    expect((await plan({ latest: '1.3.0', failed: '1.3.0', auto: true })).target).toBeUndefined();
+    expect((await plan({ latest: '1.3.0', failed: '1.3.0', auto: false, to: '1.3.0' })).target).toBe('1.3.0');
   });
 });
 

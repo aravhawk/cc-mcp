@@ -61,9 +61,9 @@ describe('update with a real server process', () => {
       },
     } as unknown as ServiceBackend;
 
-    await pointCurrent(paths, release(join(home, 'v1'), '0.1.0'));
+    await pointCurrent(paths, release(join(home, 'v1'), '1.0.0'));
     await backend.restart();
-    expect(await waitHealthy(config, { timeoutMs: 15_000, version: '0.1.0' })).toBe(true);
+    expect(await waitHealthy(config, { timeoutMs: 15_000, version: '1.0.0' })).toBe(true);
 
     const { token } = await new AuthStore(config.dataDir).createToken('e2e');
     const rpc = async (name: string, args: Record<string, unknown>) => {
@@ -85,15 +85,15 @@ describe('update with a real server process', () => {
     });
     const deps = (source: ReleaseSource) => ({ paths, source, backend, config, say: () => undefined, audit: { log: () => undefined }, healthTimeoutMs: 6000 });
 
-    expect(await applyUpdate(deps(makeSource('0.2.0', false)), '0.2.0')).toBe('updated');
+    expect(await applyUpdate(deps(makeSource('1.0.1', false)), '1.0.1')).toBe('updated');
     expect((await rpc('get_task', { task_id: started.id })).state).toBe('running');
-    expect(JSON.parse(readFileSync(serverInfoFile(config), 'utf8')) as ServerInfo).toMatchObject({ version: '0.2.0' });
+    expect(JSON.parse(readFileSync(serverInfoFile(config), 'utf8')) as ServerInfo).toMatchObject({ version: '1.0.1' });
 
     const previous = (await readState(paths)).previous;
-    expect(await applyUpdate(deps(makeSource('0.3.0', true)), '0.3.0')).toBe('rolled_back');
+    expect(await applyUpdate(deps(makeSource('1.0.2', true)), '1.0.2')).toBe('rolled_back');
     expect(await isHealthy(config)).toBe(true);
-    expect(JSON.parse(readFileSync(serverInfoFile(config), 'utf8')) as ServerInfo).toMatchObject({ version: '0.2.0' });
-    expect((await readState(paths)).failed).toMatchObject({ version: '0.3.0' });
+    expect(JSON.parse(readFileSync(serverInfoFile(config), 'utf8')) as ServerInfo).toMatchObject({ version: '1.0.1' });
+    expect((await readState(paths)).failed).toMatchObject({ version: '1.0.2' });
     expect(previous).toBe(join(home, 'v1'));
 
     const finished = await waitFor(async () => {

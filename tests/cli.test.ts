@@ -20,7 +20,7 @@ const cli = (...args: string[]) => cliWith({}, ...args);
 
 describe('cc-mcp CLI', () => {
   it('prints a version and help', () => {
-    expect(cli('--version').stdout.trim()).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(cli('--version').stdout.trim()).toBe((JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version);
     expect(cli('--help').stdout).toContain('cc-mcp token create');
     expect(cli('bogus').status).toBe(2);
   });
