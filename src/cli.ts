@@ -23,7 +23,7 @@ Usage:
   cc-mcp pair                           List pending OAuth pairing requests
   cc-mcp pair <CODE> [--deny] [--yes]   Approve or deny an OAuth client
   cc-mcp doctor [--live] [--json]       Check Node, Claude Code, auth, service, updates and exposure
-  cc-mcp setup [--public-url <url>] [--label <name>] [--no-service] [--yes]
+  cc-mcp setup [--public-url <url>] [--port <n>] [--label <name>] [--no-service] [--yes]
                                         First-run wizard: Claude check, token, service, tunnel
   cc-mcp service install|uninstall|status|logs|restart
                                         Run in the background and at boot (systemd or launchd)

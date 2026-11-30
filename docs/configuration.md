@@ -7,7 +7,7 @@ cc-mcp is configured only through environment variables. They can come from the 
 | Variable | Default | Description |
 | --- | --- | --- |
 | `CC_MCP_HOST` | `127.0.0.1` | Address to bind, without scheme or port. Keep loopback; cloudflared connects locally. |
-| `CC_MCP_PORT` | `8787` | TCP port (`0` picks a free one). |
+| `CC_MCP_PORT` | `8787` | TCP port (`0` picks a free one). `cc-mcp setup` asks for it, suggests a free one and saves it here. |
 | `CC_MCP_PUBLIC_URL` | unset | Public address, `cc.example.com` or `https://cc.example.com`. A bare hostname becomes `https://`, paths are dropped, and plain `http://` is only accepted for localhost. Its hostname joins the allowed hosts and it is the OAuth issuer. |
 | `CC_MCP_ALLOWED_HOSTS` | loopback names + `PUBLIC_URL` host | Extra accepted `Host` values, comma-separated, no port. Anything else gets 421. |
 | `CC_MCP_ALLOWED_ORIGINS` | none | Browser origins allowed to call `/mcp`. Other origins get 403. MCP clients that run server-side send no `Origin`. |

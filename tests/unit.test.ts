@@ -1,3 +1,4 @@
+import { createServer } from 'node:net';
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,6 +13,7 @@ import { buildClaudeArgs } from '../src/tasks/claude.js';
 import { parseQuery } from '../src/tasks/search.js';
 import type { TaskMeta } from '../src/tasks/types.js';
 import { detectUsageLimit, parseReset } from '../src/tasks/usage-limit.js';
+import { checkPort, nextFreePort, parsePort } from '../src/util/port.js';
 import { resolveLimits } from '../src/tasks/validate.js';
 import { resolveWorkspace, validateRepoUrl } from '../src/tasks/workspace.js';
 import { UserError } from '../src/errors.js';
@@ -344,5 +346,26 @@ describe('usage limit detection', () => {
     const bare = detectUsageLimit({ structured: {}, texts: ['unrecognised wording'] });
     expect(bare?.limit).toEqual({});
     expect(bare?.message).toContain("You've hit your usage limit");
+  });
+});
+
+describe('port helpers', () => {
+  it('parses whole ports from 1 to 65535 only', () => {
+    expect(parsePort(' 8787 ')).toEqual({ ok: true, port: 8787 });
+    for (const bad of ['', '0', '65536', '80.5', '-1', 'abc', '1e3']) expect(parsePort(bad).ok).toBe(false);
+  });
+
+  it('sees a port that something is listening on, and skips past it', async () => {
+    const holder = createServer();
+    await new Promise<void>((resolve) => holder.listen(0, '127.0.0.1', resolve));
+    const busy = (holder.address() as { port: number }).port;
+    try {
+      expect(await checkPort(busy, '127.0.0.1')).toEqual({ ok: false, reason: `port ${busy} is already in use on 127.0.0.1` });
+      const next = await nextFreePort(busy, '127.0.0.1');
+      expect(next).toBeGreaterThan(busy);
+      expect((await checkPort(next, '127.0.0.1')).ok).toBe(true);
+    } finally {
+      holder.close();
+    }
   });
 });

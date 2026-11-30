@@ -12,7 +12,7 @@ credentials-file: /home/pi/.cloudflared/<TUNNEL-UUID>.json
 
 ingress:
   - hostname: cc.example.com
-    service: http://127.0.0.1:8787
+    service: http://127.0.0.1:8787   # the port cc-mcp setup chose (CC_MCP_PORT)
     originRequest:
       connectTimeout: 10s
   - service: http_status:404

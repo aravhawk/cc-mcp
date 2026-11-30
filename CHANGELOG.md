@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `cc-mcp setup` asks which port to listen on. It suggests 8787, or the next free port when that is taken, and Enter accepts it. A typed port is checked for range and for being in use, and asked again when bad; `--port <n>` skips the question. The choice is saved as `CC_MCP_PORT` (a non-default port always, the default only if the file already names one), and the service, `doctor` and the tunnel instructions all read it. Without a terminal, setup moves off a taken default instead of failing at start. The port your own running service holds is not counted as taken.
 - Fix: after a reboot, reaping or cancelling a task whose runner died could SIGKILL whatever process had inherited its recorded pid. Pids are now checked against the task before any signal.
 - Fix: `cc-mcp update --to` took any string, so a value like `../../data` deleted a directory outside `app/releases`. Versions must be `x.y.z`.
 - Fix: an npm global install under a home directory that is itself a git checkout (dotfiles) was treated as a git install of the dotfiles repository.

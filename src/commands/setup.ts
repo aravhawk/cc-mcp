@@ -11,6 +11,7 @@ import { UserError } from '../errors.js';
 import type { ServiceBackend } from '../service/backend.js';
 import { systemBackend, systemExec } from '../service/system.js';
 import { parseDuration } from '../util/duration.js';
+import { checkPort, nextFreePort, parsePort, type PortCheck } from '../util/port.js';
 import { parsePublicUrl } from '../util/url.js';
 import { installService } from './service.js';
 import { formatChecks, runDoctor } from './doctor.js';
@@ -22,6 +23,8 @@ export interface Prompter {
 
 export interface SetupOptions {
   publicUrl?: string;
+  /** The port to listen on, as typed. Skips the question. */
+  port?: string;
   label?: string;
   expires?: string;
   installService: boolean;
@@ -35,6 +38,8 @@ export interface SetupDeps {
   backend: ServiceBackend;
   env: NodeJS.ProcessEnv;
   healthTimeoutMs?: number;
+  /** Whether a port can be listened on; defaults to trying it. */
+  checkPort?: (port: number, host: string) => Promise<PortCheck>;
 }
 
 const step = (n: number, title: string) => `\n${n}/5 ${title}`;
@@ -110,9 +115,9 @@ async function keepShellSettings(env: NodeJS.ProcessEnv, file: string, deps: Pic
 }
 
 /** Asks until the answer is acceptable; a blank answer means "skip" when allowed. */
-async function askValid<T>(deps: Pick<SetupDeps, 'out' | 'prompt'>, question: string, fallback: string, check: (answer: string) => { ok: true; value: T } | { ok: false; reason: string }): Promise<T> {
+async function askValid<T>(deps: Pick<SetupDeps, 'out' | 'prompt'>, question: string, fallback: string, check: (answer: string) => { ok: true; value: T } | { ok: false; reason: string } | Promise<{ ok: true; value: T } | { ok: false; reason: string }>): Promise<T> {
   for (;;) {
-    const checked = check(await deps.prompt.ask(question, fallback));
+    const checked = await check(await deps.prompt.ask(question, fallback));
     if (checked.ok) return checked.value;
     deps.out(`  ✖ ${checked.reason}`);
   }
@@ -129,6 +134,8 @@ export async function runSetup(opts: SetupOptions, deps: SetupDeps): Promise<boo
   const flagUrl = opts.publicUrl?.trim() ? parsePublicUrl(opts.publicUrl) : undefined;
   if (flagUrl && !flagUrl.ok) throw new UserError(`--public-url: ${flagUrl.reason}`);
   if (opts.label !== undefined && !isValidLabel(opts.label)) throw new UserError(`--label must be ${LABEL_RULE}`);
+  const flagPort = opts.port === undefined ? undefined : parsePort(opts.port);
+  if (flagPort && !flagPort.ok) throw new UserError(`--port: ${flagPort.reason}`);
   if (opts.expires) {
     try {
       parseDuration(opts.expires);
@@ -152,7 +159,7 @@ export async function runSetup(opts: SetupOptions, deps: SetupDeps): Promise<boo
     await prompt.ask('Fix that in another terminal, then press Enter to re-check', '');
   }
 
-  out(step(2, 'Public address'));
+  out(step(2, 'Public address and port'));
   let publicUrl = flagUrl?.ok ? flagUrl.url : config.publicUrl;
   if (!publicUrl && !opts.yes) {
     publicUrl = await askValid<string | undefined>(deps, 'Public hostname for your tunnel, e.g. cc.example.com (blank for local only)', '', (answer) => {
@@ -167,6 +174,29 @@ export async function runSetup(opts: SetupOptions, deps: SetupDeps): Promise<boo
     values.CC_MCP_PUBLIC_URL = publicUrl;
     values.CC_MCP_TRUST_PROXY = 'true';
   }
+
+  // The port our own running service holds is not "in use": setup is allowed to keep it.
+  const ownPort = (await deps.backend.status().catch(() => undefined))?.active ? config.port : undefined;
+  const available = async (port: number): Promise<PortCheck> => (port === ownPort ? { ok: true } : (deps.checkPort ?? checkPort)(port, config.host));
+  const preferred = config.port || 8787;
+  const suggested = (await available(preferred)).ok ? preferred : await nextFreePort(preferred + 1, config.host, available);
+  let port = suggested;
+  if (flagPort?.ok) {
+    const free = await available(flagPort.port);
+    if (!free.ok) throw new UserError(`--port: ${free.reason}`);
+    port = flagPort.port;
+  } else if (!opts.yes) {
+    if (suggested !== preferred) out(`  port ${preferred} is taken on this machine; suggesting ${suggested}`);
+    port = await askValid(deps, 'Port for the server (loopback, behind your tunnel)', String(suggested), async (answer) => {
+      const parsed = parsePort(answer || String(suggested));
+      if (!parsed.ok) return parsed;
+      const free = await available(parsed.port);
+      return free.ok ? { ok: true, value: parsed.port } : free;
+    });
+  } else if (suggested !== preferred) out(`  port ${preferred} is taken on this machine; using ${suggested}`);
+  // The built-in default needs no line of its own, but a port that differs from it, or that a line already names, must be saved.
+  if (port !== 8787 || readEnvValues(file).CC_MCP_PORT !== undefined) values.CC_MCP_PORT = String(port);
+  out(`  port ${port}`);
   // Compared with the file, not the environment: the service reads only the file, so a value exported in this shell
   // still has to be written.
   const saved = readEnvValues(file);
@@ -228,7 +258,7 @@ export async function runSetup(opts: SetupOptions, deps: SetupDeps): Promise<boo
 export async function setupCommand(args: string[]): Promise<void> {
   const { values } = parseArgs({
     args,
-    options: { 'public-url': { type: 'string' }, label: { type: 'string' }, expires: { type: 'string' }, yes: { type: 'boolean', short: 'y' }, 'no-service': { type: 'boolean' } },
+    options: { 'public-url': { type: 'string' }, port: { type: 'string' }, label: { type: 'string' }, expires: { type: 'string' }, yes: { type: 'boolean', short: 'y' }, 'no-service': { type: 'boolean' } },
   });
   const yes = values.yes ?? !process.stdin.isTTY;
   const rl = yes ? undefined : createInterface({ input: process.stdin, output: process.stdout });
@@ -240,7 +270,7 @@ export async function setupCommand(args: string[]): Promise<void> {
   };
   try {
     const ok = await runSetup(
-      { publicUrl: values['public-url'], label: values.label, expires: values.expires, installService: !values['no-service'], yes },
+      { publicUrl: values['public-url'], port: values.port, label: values.label, expires: values.expires, installService: !values['no-service'], yes },
       { out: (line) => void process.stdout.write(line + '\n'), prompt, backend: systemBackend(), env: process.env },
     );
     if (!ok) process.exitCode = 1;
