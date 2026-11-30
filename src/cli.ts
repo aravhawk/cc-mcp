@@ -7,7 +7,7 @@ import { serviceCommand } from './commands/service.js';
 import { setupCommand } from './commands/setup.js';
 import { tokenCommand } from './commands/token.js';
 import { updateCommand } from './commands/update.js';
-import { loadEnvFile } from './envfile.js';
+import { envFilePath, loadEnvFile } from './envfile.js';
 import { safeError } from './redact.js';
 import { runServe } from './serve.js';
 import { version } from './version.js';
@@ -64,4 +64,6 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((err: unknown) => fail(err instanceof ConfigError ? err.message : safeError(err)));
+main().catch((err: unknown) =>
+  fail(err instanceof ConfigError ? `${err.message}\n  Run "cc-mcp setup" to fix it, or edit ${envFilePath()}.` : safeError(err)),
+);

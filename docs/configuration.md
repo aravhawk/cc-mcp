@@ -1,6 +1,6 @@
 # Configuration
 
-cc-mcp is configured only through environment variables. They can come from the shell, or from `~/.config/cc-mcp/env` (`KEY=value` lines; override the path with `CC_MCP_ENV_FILE`), which the service and every `cc-mcp` command read. Real environment variables win over the file. An invalid value stops startup with a message naming the variable. Run `cc-mcp doctor` after changing anything.
+cc-mcp is configured only through environment variables. They can come from the shell, or from `~/.config/cc-mcp/env` (`KEY=value` lines; override the path with `CC_MCP_ENV_FILE`), which the service and every `cc-mcp` command read. Real environment variables win over the file. An invalid value stops startup with a message naming the variable. `cc-mcp setup` and `cc-mcp doctor` still run when the config is broken: doctor lists every bad key, and setup offers to fix each one in the env file (or remove the line) before it continues. Run `cc-mcp doctor` after changing anything.
 
 ## Network
 
@@ -8,7 +8,7 @@ cc-mcp is configured only through environment variables. They can come from the 
 | --- | --- | --- |
 | `CC_MCP_HOST` | `127.0.0.1` | Interface to bind. Keep loopback; cloudflared connects locally. |
 | `CC_MCP_PORT` | `8787` | TCP port (`0` picks a free one). |
-| `CC_MCP_PUBLIC_URL` | unset | Public origin such as `https://cc.example.com`. Its hostname joins the allowed hosts and it is the OAuth issuer. |
+| `CC_MCP_PUBLIC_URL` | unset | Public address, `cc.example.com` or `https://cc.example.com`. A bare hostname becomes `https://`, paths are dropped, and plain `http://` is only accepted for localhost. Its hostname joins the allowed hosts and it is the OAuth issuer. |
 | `CC_MCP_ALLOWED_HOSTS` | loopback names + `PUBLIC_URL` host | Extra accepted `Host` values, comma-separated, no port. Anything else gets 421. |
 | `CC_MCP_ALLOWED_ORIGINS` | none | Browser origins allowed to call `/mcp`. Other origins get 403. MCP clients that run server-side send no `Origin`. |
 | `CC_MCP_TRUST_PROXY` | `false` | Use `CF-Connecting-IP` as the client address when the TCP peer is loopback. **Set to `true` behind a tunnel**, otherwise all traffic shares one address and lockout hits everyone. |

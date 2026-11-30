@@ -51,3 +51,10 @@ export function setEnvValues(file: string, values: Record<string, string>): void
   writeFileSync(file, lines.join('\n') + '\n', { mode: 0o600 });
   chmodSync(file, 0o600);
 }
+
+export function removeEnvValues(file: string, keys: string[]): void {
+  const text = readEnvFile(file);
+  if (text === undefined) return;
+  const drop = new RegExp(`^\\s*(export\\s+)?(${keys.join('|')})\\s*=`);
+  writeFileSync(file, text.split('\n').filter((line) => !drop.test(line)).join('\n'), { mode: 0o600 });
+}

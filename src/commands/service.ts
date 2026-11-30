@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { loadConfig, type Config } from '../config.js';
+import { ConfigError, parseConfig, type Config } from '../config.js';
 import { UserError } from '../errors.js';
 import type { ServiceBackend, ServiceStatus } from '../service/backend.js';
 import { isHealthy, serverInfoFile, waitHealthy, type ServerInfo } from '../service/health.js';
@@ -49,7 +49,8 @@ function formatStatus(status: ServiceStatus, healthy: boolean, info: ServerInfo 
 export async function serviceCommand(args: string[]): Promise<void> {
   const [sub, ...rest] = args;
   const { values } = parseArgs({ args: rest, options: { follow: { type: 'boolean', short: 'f' }, lines: { type: 'string', short: 'n' } } });
-  const config = loadConfig();
+  const { config, problems } = parseConfig();
+  if (sub === 'install' && problems[0]) throw new ConfigError(problems[0].message, problems[0].key);
   const backend = systemBackend();
 
   switch (sub) {

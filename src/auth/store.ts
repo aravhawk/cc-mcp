@@ -63,6 +63,8 @@ export type VerifyResult =
 const TOKEN_PREFIX: Record<TokenKind, string> = { bearer: 'ccm_', oauth_access: 'cca_', oauth_refresh: 'ccr_' };
 const TOKEN_SHAPE = /^cc[mar]_[A-Za-z0-9_-]{43}$/;
 const LABEL_SHAPE = /^[A-Za-z0-9._:@ -]{1,64}$/;
+export const LABEL_RULE = '1-64 characters of letters, digits, space or . _ : @ -';
+export const isValidLabel = (label: string): boolean => LABEL_SHAPE.test(label);
 
 export function sha256Hex(value: string): string {
   return createHash('sha256').update(value).digest('hex');
@@ -77,7 +79,7 @@ export function makeToken(
   kind: TokenKind,
   opts: { expiresInMs?: number; clientId?: string; family?: string } = {},
 ): { token: string; record: TokenRecord } {
-  if (!LABEL_SHAPE.test(label)) throw new Error('label must be 1-64 characters of letters, digits, space or . _ : @ -');
+  if (!LABEL_SHAPE.test(label)) throw new Error(`label must be ${LABEL_RULE}`);
   const token = randomToken(kind);
   const record: TokenRecord = {
     id: `tok_${randomBytes(5).toString('hex')}`,

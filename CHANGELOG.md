@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix: a bad value in the env file (for example a hostname typed without `https://`) could lock `cc-mcp setup` out of fixing it. `CC_MCP_PUBLIC_URL` now accepts a bare hostname and normalises it; setup validates every answer before writing and re-prompts; `setup` and `doctor` load a broken config leniently, name each bad key, and setup offers to fix it in place. Origin and host lists are checked the same way.
 - `cc-mcp service install|uninstall|status|logs|restart`: a systemd user unit (linger handled) or a launchd agent that restarts on failure, starts at boot and leaves detached task runners running across restarts. The server now drains in-flight requests on SIGTERM.
 - Updates: verified (npm provenance, or git tags on your origin), staged beside the running version, swapped atomically, health-checked and rolled back on failure. On by default under the service; `CC_MCP_AUTO_UPDATE=false` and `CC_MCP_PIN_VERSION` control it; `cc-mcp update` runs it by hand.
 - `cc-mcp setup`: first-run wizard covering the Claude check, public URL, first token, service and tunnel guidance. `cc-mcp doctor` now reports the service, linger, env file, auto-update and cloudflared.

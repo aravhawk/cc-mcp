@@ -4,7 +4,7 @@ import { arch, homedir, platform } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { AuthStore } from '../auth/store.js';
-import { loadConfig, type Config } from '../config.js';
+import { parseConfig, type Config, type ConfigProblem } from '../config.js';
 import { envFilePath } from '../envfile.js';
 import type { ServiceBackend } from '../service/backend.js';
 import { isHealthy } from '../service/health.js';
@@ -26,6 +26,8 @@ export interface DoctorOptions {
   env?: NodeJS.ProcessEnv;
   home?: string;
   backend?: ServiceBackend;
+  /** From parseConfig: bad settings are reported as failures instead of stopping the report. */
+  problems?: ConfigProblem[];
 }
 
 function run(bin: string, args: string[], env: Record<string, string>, opts: { timeout?: number; input?: string } = {}) {
@@ -67,6 +69,10 @@ export async function runDoctor(config: Config, opts: DoctorOptions = {}): Promi
   const checks: Check[] = [];
   const add = (name: string, status: Check['status'], detail: string) => checks.push({ name, status, detail });
   const childEnv = buildChildEnv(env, config.passEnv);
+
+  for (const problem of opts.problems ?? []) {
+    add('config', 'fail', `${problem.message}. Fix it in ${envFilePath(env)} or run "cc-mcp setup" to be walked through it.`);
+  }
 
   const nodeMajor = Number(process.versions.node.split('.')[0]);
   add('node', nodeMajor >= 22 ? 'ok' : 'fail', `v${process.versions.node}${nodeMajor >= 22 ? '' : ' (Node 22 or newer is required)'}`);
@@ -178,7 +184,8 @@ export function formatChecks(checks: Check[]): string {
 
 export async function doctorCommand(args: string[]): Promise<void> {
   const { values } = parseArgs({ args, options: { live: { type: 'boolean' }, json: { type: 'boolean' } } });
-  const checks = await runDoctor(loadConfig(), { live: values.live });
+  const { config, problems } = parseConfig(process.env);
+  const checks = await runDoctor(config, { live: values.live, problems });
   process.stdout.write((values.json ? JSON.stringify(checks, null, 2) : formatChecks(checks)) + '\n');
   if (checks.some((c) => c.status === 'fail')) process.exit(1);
 }
