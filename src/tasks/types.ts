@@ -25,6 +25,13 @@ export interface TaskMeta {
   createdAt: string;
 }
 
+/** What a subscription-limit failure says about when the session can continue. */
+export interface UsageLimit {
+  limit?: string;
+  resetsAt?: string;
+  timezone?: string;
+}
+
 /** Runtime state. The runner owns it while a task runs; the server writes it for queue transitions. */
 export interface TaskStatus {
   state: TaskState;
@@ -42,6 +49,7 @@ export interface TaskStatus {
   result?: string;
   error?: string;
   stopReason?: string;
+  usageLimit?: UsageLimit;
 }
 
 export interface StoredEvent {

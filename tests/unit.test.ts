@@ -11,6 +11,7 @@ import { buildChildEnv } from '../src/tasks/env.js';
 import { buildClaudeArgs } from '../src/tasks/claude.js';
 import { parseQuery } from '../src/tasks/search.js';
 import type { TaskMeta } from '../src/tasks/types.js';
+import { detectUsageLimit, parseReset } from '../src/tasks/usage-limit.js';
 import { resolveLimits } from '../src/tasks/validate.js';
 import { resolveWorkspace, validateRepoUrl } from '../src/tasks/workspace.js';
 import { UserError } from '../src/errors.js';
@@ -297,5 +298,51 @@ describe('processMatches', () => {
     child.kill('SIGKILL');
     await new Promise((r) => child.once('exit', r));
     expect(processMatches(child.pid, 't_marker123')).toBe(false);
+  });
+});
+
+describe('usage limit detection', () => {
+  const real = "You've hit your 5-hour limit · resets 10:20pm (America/Chicago)";
+  const now = Date.parse('2026-11-30T12:00:00Z');
+
+  it('resolves a time without a date to the next occurrence in the named zone', () => {
+    expect(parseReset(real, now)).toEqual({ resetsAt: '2026-12-01T04:20:00.000Z', timezone: 'America/Chicago' });
+    expect(parseReset(real, Date.parse('2026-12-01T05:00:00Z'))?.resetsAt).toBe('2026-12-02T04:20:00.000Z');
+  });
+
+  it('resolves a dated reset, across daylight saving, and a bare hour', () => {
+    expect(parseReset('resets Dec 3, 10:20pm (America/Chicago)', now)?.resetsAt).toBe('2026-12-04T04:20:00.000Z');
+    expect(parseReset('resets Jul 4 at 9am (America/Chicago)', now)?.resetsAt).toBe('2027-07-04T14:00:00.000Z');
+    expect(parseReset('resets 12am (UTC)', now)?.resetsAt).toBe('2026-12-01T00:00:00.000Z');
+  });
+
+  it('ignores text without a reset time and a zone it cannot use', () => {
+    expect(parseReset("You've hit your monthly spend limit.", now)).toBeUndefined();
+    expect(parseReset('resets 10:20pm (Mars/Olympus)', now)?.timezone).not.toBe('Mars/Olympus');
+  });
+
+  it.each([
+    [real, '5-hour limit'],
+    ["You\u2019ve hit your weekly limit · resets 10:20pm (America/Chicago)", 'weekly limit'],
+    ["You've hit your Opus limit · resets 1am (UTC)", 'Opus limit'],
+    ["You've hit your session limit", 'session limit'],
+    ["You've hit your monthly spend limit.", 'monthly spend limit'],
+    ['Claude AI usage limit reached|1767225600', undefined],
+  ])('detects %s', (text, limit) => {
+    const found = detectUsageLimit({ texts: [text], now });
+    expect(found).toBeDefined();
+    expect(found?.limit.limit).toBe(limit);
+  });
+
+  it('does not take ordinary failures for a limit', () => {
+    expect(detectUsageLimit({ texts: ['boom: simulated failure', '', 'rate limit headers were parsed'] })).toBeUndefined();
+  });
+
+  it('lets structured fields override the text', () => {
+    const found = detectUsageLimit({ structured: { rateLimitType: 'five_hour', resetsAt: 1798000000 }, texts: [real], now });
+    expect(found?.limit).toEqual({ limit: '5-hour limit', resetsAt: '2026-12-23T04:26:40.000Z', timezone: 'America/Chicago' });
+    const bare = detectUsageLimit({ structured: {}, texts: ['unrecognised wording'] });
+    expect(bare?.limit).toEqual({});
+    expect(bare?.message).toContain("You've hit your usage limit");
   });
 });

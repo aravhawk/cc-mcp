@@ -31,5 +31,6 @@ export function taskView(meta: TaskMeta, status: TaskStatus, opts: { resultMaxCh
     ...(status.result !== undefined ? { result: truncate(status.result, opts.resultMaxChars ?? 50_000), result_chars: status.result.length } : {}),
     ...(status.error ? { error: status.error } : {}),
     ...(status.stopReason ? { stop_reason: status.stopReason } : {}),
+    ...(status.usageLimit ? { usage_limit: { limit: status.usageLimit.limit, resets_at: status.usageLimit.resetsAt, timezone: status.usageLimit.timezone } } : {}),
   };
 }
