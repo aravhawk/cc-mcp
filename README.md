@@ -64,6 +64,21 @@ Point cloudflared at `http://127.0.0.1:<port>`, the port setup printed (8787 unl
 
 Arguments, states and examples are in [docs/tools.md](docs/tools.md).
 
+## Agent skills
+
+Teach your coding agent (Claude Code, Cursor, Codex, OpenCode and others) to use cc-mcp with [skills.sh](https://skills.sh):
+
+```sh
+npx skills add aravhawk/cc-mcp
+```
+
+| Skill | For |
+| --- | --- |
+| [`cc-mcp`](skills/cc-mcp/SKILL.md) | Delegating work to a connected cc-mcp server: research vs path mode, the start/wait/follow-up loop, model and limit choices, usage-limit resumes, prompt writing. |
+| [`cc-mcp-setup`](skills/cc-mcp-setup/SKILL.md) | Installing and running the server: setup wizard, tokens and pairing, service, tunnel, updates, doctor-driven troubleshooting. |
+
+`pnpm test` checks that every tool, command, flag and variable the skills name exists in the code.
+
 ## Working in a repository
 
 Off by default. Set `CC_MCP_ALLOWED_ROOTS` and clients can pass a `path` inside those directories, optionally with `isolation: "worktree"` to work in a throwaway git worktree. Set `CC_MCP_REPO_URL_HOSTS=github.com` to let tasks clone https repositories from those hosts. Tasks get `Read`, `Glob`, `Grep`, `Edit` and `Write` and nothing else unless you widen `CC_MCP_REPO_TOOLS`.
