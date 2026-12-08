@@ -110,7 +110,9 @@ export async function pageEvents(store: TaskStore, id: string, opts: EventPageOp
 
   if (opts.tail) {
     const { events, total } = await store.readTail(id, limit * 4);
-    return { events: events.map(render).filter(keep).slice(-limit), total };
+    // next_after lets a caller that tailed keep following new events with after=<next_after>.
+    const last = events[events.length - 1]?.seq ?? Math.max(opts.after ?? 0, 0);
+    return { events: events.map(render).filter(keep).slice(-limit), next_after: last, has_more: false, total };
   }
 
   let cursor = Math.max(opts.after ?? 0, 0);
