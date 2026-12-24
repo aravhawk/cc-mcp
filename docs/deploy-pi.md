@@ -1,11 +1,11 @@
 # Deploying on a Raspberry Pi 5 with Cloudflare Tunnel
 
-Target: Raspberry Pi OS (64-bit), Node 22, a systemd user service, and a Cloudflare Tunnel that publishes `https://cc.example.com` without opening an inbound port. Cloudflare Access is optional; cc-mcp authenticates every request itself.
+Target: Raspberry Pi OS (64-bit), Node 26, a systemd user service, and a Cloudflare Tunnel that publishes `https://cc.example.com` without opening an inbound port. Cloudflare Access is optional; cc-mcp authenticates every request itself.
 
 ## 1. Prerequisites
 
 ```sh
-curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y nodejs git
+curl -fsSL https://deb.nodesource.com/setup_26.x | sudo -E bash - && sudo apt-get install -y nodejs git
 
 mkdir -p ~/.npm-global && npm config set prefix ~/.npm-global
 echo 'export PATH=~/.npm-global/bin:$PATH' >> ~/.profile && . ~/.profile

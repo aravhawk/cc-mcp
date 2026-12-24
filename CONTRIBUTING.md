@@ -9,7 +9,7 @@ pnpm install --frozen-lockfile
 pnpm check        # typecheck, lint, tests (builds dist/, then runs vitest against a fake claude binary) and build
 ```
 
-Use Node 22 or 24. CI runs both. Maintainers: releases are described in [docs/RELEASING.md](docs/RELEASING.md).
+Use Node 26 to match CI. Maintainers: releases are described in [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Ground rules
 

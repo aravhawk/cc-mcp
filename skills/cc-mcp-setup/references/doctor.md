@@ -5,7 +5,7 @@
 | Check | Status and detail | Fix |
 | --- | --- | --- |
 | `config` | fail: a `CC_MCP_*` value is invalid (one line per bad key) | `cc-mcp setup` (offers to fix or remove each line), or edit `~/.config/cc-mcp/env`. |
-| `node` | fail: Node older than 22 | Install Node 22+. |
+| `node` | fail: Node older than 26 | Install Node 26+. |
 | `claude binary` | fail: `claude --version` failed | Install Claude Code (`npm install -g @anthropic-ai/claude-code`) or set `CC_MCP_CLAUDE_BIN` to its absolute path. |
 | `claude binary` | warn: older than 2.1.0 | Update Claude Code. |
 | `claude auth` | fail: not authenticated | `claude login` as this user, or `claude setup-token` and put `CLAUDE_CODE_OAUTH_TOKEN=...` in the env file. |
