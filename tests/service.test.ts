@@ -6,7 +6,7 @@ import { UserError } from '../src/errors.js';
 import { createBackend, type ExecResult } from '../src/service/backend.js';
 import { renderLaunchdPlist, renderSystemdUnit, type UnitSpec } from '../src/service/units.js';
 
-const spec: UnitSpec = { node: '/opt/node 22/bin/node', entry: '/home/pi/cc-mcp/app/current/dist/cli.js', path: '/usr/bin:/home/pi/.npm-global/bin', extraEnv: {} };
+const spec: UnitSpec = { node: '/opt/node 26/bin/node', entry: '/home/pi/cc-mcp/app/current/dist/cli.js', path: '/usr/bin:/home/pi/.npm-global/bin', extraEnv: {} };
 
 function harness(platform: NodeJS.Platform, answers: Record<string, Partial<ExecResult>> = {}) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'cc-mcp-svc-')));
@@ -27,7 +27,7 @@ describe('unit files', () => {
     expect(unit).toContain('Restart=on-failure');
     expect(unit).toContain('WantedBy=default.target');
     expect(unit).toContain('KillMode=process');
-    expect(unit).toContain('ExecStart="/opt/node 22/bin/node" "/home/pi/cc-mcp/app/current/dist/cli.js" serve');
+    expect(unit).toContain('ExecStart="/opt/node 26/bin/node" "/home/pi/cc-mcp/app/current/dist/cli.js" serve');
     expect(unit).toContain('Environment="CC_MCP_SERVICE=1"');
     expect(unit).toContain('Environment="PATH=/usr/bin:/home/pi/.npm-global/bin"');
   });

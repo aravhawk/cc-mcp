@@ -11,7 +11,7 @@ After every change, run `cc-mcp doctor` and fix each `✖` (fail) before each `!
 
 ## Install
 
-Requirements: Node 22+, Claude Code installed and signed in for this user (`claude login`, or `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` saved in the env file), and for remote access a hostname on Cloudflare.
+Requirements: Node 26+, Claude Code installed and signed in for this user (`claude login`, or `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` saved in the env file), and for remote access a hostname on Cloudflare.
 
 ```sh
 npm i -g @aravhawk/cc-mcp

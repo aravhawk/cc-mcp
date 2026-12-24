@@ -64,6 +64,11 @@ async function tunnelSignals(config: Config, home: string): Promise<string[]> {
   return signals;
 }
 
+export function checkNodeVersion(version: string): Check {
+  const supported = Number(version.split('.')[0]) >= 26;
+  return { name: 'node', status: supported ? 'ok' : 'fail', detail: supported ? `v${version}` : `v${version} (Node 26 or newer is required)` };
+}
+
 export async function runDoctor(config: Config, opts: DoctorOptions = {}): Promise<Check[]> {
   const env = opts.env ?? process.env;
   const checks: Check[] = [];
@@ -74,8 +79,7 @@ export async function runDoctor(config: Config, opts: DoctorOptions = {}): Promi
     add('config', 'fail', `${problem.message}. Fix it in ${envFilePath(env)} or run "cc-mcp setup" to be walked through it.`);
   }
 
-  const nodeMajor = Number(process.versions.node.split('.')[0]);
-  add('node', nodeMajor >= 22 ? 'ok' : 'fail', `v${process.versions.node}${nodeMajor >= 22 ? '' : ' (Node 22 or newer is required)'}`);
+  checks.push(checkNodeVersion(process.versions.node));
   add('platform', 'ok', `${platform()} ${arch()}`);
 
   const version = await run(config.claudeBin, ['--version'], childEnv);

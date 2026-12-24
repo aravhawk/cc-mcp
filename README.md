@@ -14,11 +14,11 @@ MCP client ──HTTPS──▶ Cloudflare Tunnel ──▶ cc-mcp (127.0.0.1) �
 - **Tasks outlive requests.** Each task runs in its own detached process. Restart the server, lose the connection, close the laptop: the task keeps going, and `wait_task` never blocks longer than a tunnel tolerates.
 - **Research first.** A task with no repository runs in a fresh scratch directory with web search and file tools and no shell. The last message is the result.
 - **Safe to leave on the internet.** Per-client hashed tokens, optional OAuth 2.1 approved from your own shell, per-IP lockout, host and origin checks, an audit log, and a locked-down child environment. [Threat model](docs/security.md).
-- **Plain Node.** Node 22, no native modules, no database; state is files in one directory.
+- **Plain Node.** Node 26, no native modules, no database; state is files in one directory.
 
 ## Quickstart
 
-You need Node 22+, [Claude Code](https://docs.anthropic.com/en/docs/claude-code) installed for the user that will run the server, and a hostname on Cloudflare.
+You need Node 26+, [Claude Code](https://docs.anthropic.com/en/docs/claude-code) installed for the user that will run the server, and a hostname on Cloudflare.
 
 ```sh
 npm i -g @aravhawk/cc-mcp               # from the npm registry; provides the cc-mcp command
@@ -100,7 +100,7 @@ The full list is in [docs/configuration.md](docs/configuration.md); the same var
 
 ## Status
 
-The suite (`pnpm test`) runs against a fake `claude` binary, and CI covers Node 22 and 24. The update flow is also tested against real server processes. What has **not** been exercised live yet: the systemd and launchd integration on real machines (only unit generation and the command sequence are tested), updates against the live npm registry (1.0.0 is the first release), an authenticated Claude Code run through cc-mcp, a real Raspberry Pi behind a live Cloudflare Tunnel, and any particular MCP client (including Hark). If you hit a problem in one of those, please open an issue.
+The suite (`pnpm test`) runs against a fake `claude` binary, and CI covers Node 26. The update flow is also tested against real server processes. What has **not** been exercised live yet: the systemd and launchd integration on real machines (only unit generation and the command sequence are tested), updates against the live npm registry (1.0.0 is the first release), an authenticated Claude Code run through cc-mcp, a real Raspberry Pi behind a live Cloudflare Tunnel, and any particular MCP client (including Hark). If you hit a problem in one of those, please open an issue.
 
 ## Contributing and security
 

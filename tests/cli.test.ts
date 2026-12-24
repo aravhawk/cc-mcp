@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
-import { formatChecks, runDoctor } from '../src/commands/doctor.js';
+import { checkNodeVersion, formatChecks, runDoctor } from '../src/commands/doctor.js';
 import { fakeClaude, root } from './helpers.js';
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'cc-mcp-cli-')));
@@ -59,6 +59,12 @@ describe('cc-mcp CLI', () => {
   it('lists pending pairing requests and refuses non-interactive approval without --yes', () => {
     expect(cli('pair').stdout).toContain('no pending');
     expect(cli('pair', 'ABCD-EFGH', '--yes').status).toBe(1);
+  });
+
+  it('doctor requires Node 26 or newer', () => {
+    expect(checkNodeVersion('25.9.0')).toMatchObject({ status: 'fail', detail: 'v25.9.0 (Node 26 or newer is required)' });
+    expect(checkNodeVersion('26.0.0').status).toBe('ok');
+    expect(checkNodeVersion('27.0.0').status).toBe('ok');
   });
 
   it('doctor passes with a working claude and fails without auth', async () => {
