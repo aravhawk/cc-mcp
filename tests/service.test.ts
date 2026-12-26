@@ -1,7 +1,8 @@
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { onTestFinished } from 'vitest';
 import { UserError } from '../src/errors.js';
 import { createBackend, type ExecResult } from '../src/service/backend.js';
 import { renderLaunchdPlist, renderSystemdUnit, type UnitSpec } from '../src/service/units.js';
