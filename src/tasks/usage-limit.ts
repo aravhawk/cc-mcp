@@ -41,31 +41,18 @@ export function structuredLimit(event: Json): StructuredLimit | undefined {
   };
 }
 
-function zoneOk(timeZone: string): boolean {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone });
-    return true;
-  } catch {
-    return false;
+function resetZone(name?: string): { timezone: string; zoneId: string } {
+  const timezone = name?.trim();
+  if (timezone) {
+    try {
+      // Intl also recognizes abbreviations like CST. Temporal needs the corresponding zone ID.
+      return { timezone, zoneId: new Intl.DateTimeFormat('en-US', { timeZone: timezone }).resolvedOptions().timeZone };
+    } catch {
+      // Fall back to the server zone for unknown names.
+    }
   }
-}
-
-function wallClock(instant: number, timeZone: string): { year: number; month: number; day: number; offsetMs: number } {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
-      .formatToParts(new Date(instant))
-      .map((p) => [p.type, Number(p.value)]),
-  ) as Record<string, number>;
-  const wall = Date.UTC(parts.year!, parts.month! - 1, parts.day!, parts.hour!, parts.minute!, parts.second!);
-  return { year: parts.year!, month: parts.month! - 1, day: parts.day!, offsetMs: wall - Math.floor(instant / 1000) * 1000 };
-}
-
-/** The instant at which the clocks in timeZone read the given wall time. */
-function zonedInstant(year: number, month: number, day: number, hour: number, minute: number, timeZone: string): number {
-  const wall = Date.UTC(year, month, day, hour, minute);
-  let instant = wall;
-  for (let i = 0; i < 2; i++) instant = wall - wallClock(instant, timeZone).offsetMs;
-  return instant;
+  const zoneId = Temporal.Now.timeZoneId();
+  return { timezone: zoneId, zoneId };
 }
 
 /**
@@ -76,23 +63,30 @@ export function parseReset(text: string, now = Date.now()): { resetsAt: string; 
   const m = RESET_TEXT.exec(text);
   if (!m) return undefined;
   const [, monthName, dayText, hourText, minuteText, meridiem, zoneText] = m;
-  const timezone = zoneText && zoneOk(zoneText.trim()) ? zoneText.trim() : Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const { timezone, zoneId } = resetZone(zoneText);
   const hour = (Number(hourText) % 12) + (meridiem!.toLowerCase() === 'p' ? 12 : 0);
   const minute = Number(minuteText ?? 0);
   if (Number(hourText) < 1 || Number(hourText) > 12 || minute > 59) return undefined;
 
-  const today = wallClock(now, timezone);
-  let instant: number;
-  if (monthName) {
-    const month = MONTHS.indexOf(monthName.slice(0, 3).toLowerCase());
-    if (month < 0) return undefined;
-    instant = zonedInstant(today.year, month, Number(dayText), hour, minute, timezone);
-    if (instant < now - 86_400_000) instant = zonedInstant(today.year + 1, month, Number(dayText), hour, minute, timezone);
-  } else {
-    instant = zonedInstant(today.year, today.month, today.day, hour, minute, timezone);
-    if (instant <= now) instant = zonedInstant(today.year, today.month, today.day + 1, hour, minute, timezone);
+  const today = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(zoneId).toPlainDate();
+  const month = monthName ? MONTHS.indexOf(monthName.slice(0, 3).toLowerCase()) + 1 : undefined;
+  if (month === 0) return undefined;
+
+  // A dated reset can roll into next year. An undated one can skip tomorrow's spring-forward gap.
+  for (let i = 0; i < (month ? 2 : 3); i++) {
+    const date = month ? today.with({ year: today.year + i, month, day: Number(dayText) }) : today.add({ days: i });
+    const wall = date.toPlainDateTime({ hour, minute });
+    let reset = wall.toZonedDateTime(zoneId);
+    // During fall-back the same wall time can still be ahead of us on the second clock.
+    if (reset.epochMilliseconds <= now) reset = wall.toZonedDateTime(zoneId, { disambiguation: 'later' });
+    if (month ? reset.epochMilliseconds < now - 86_400_000 : reset.epochMilliseconds <= now) continue;
+
+    // Never report a different date or time when the requested one doesn't exist.
+    if (month && date.day !== Number(dayText)) return undefined;
+    if (reset.toPlainDateTime().equals(wall)) return { resetsAt: reset.toInstant().toString({ fractionalSecondDigits: 3 }), timezone };
+    if (month) return undefined;
   }
-  return { resetsAt: new Date(instant).toISOString(), timezone };
+  return undefined;
 }
 
 /** Decides whether a failed turn hit a subscription limit and what it knows about the reset; structured fields win over text. */
