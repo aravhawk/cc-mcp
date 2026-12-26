@@ -118,9 +118,12 @@ export async function runDoctor(config: Config, opts: DoctorOptions = {}): Promi
     }
   }
 
+  const store = new AuthStore(config.dataDir);
+  const tokens = await store.list().catch(() => undefined);
   const now = Date.now();
-  const active = (await new AuthStore(config.dataDir).list()).filter((t) => !t.revoked_at && (!t.expires_at || Date.parse(t.expires_at) > now));
-  if (active.length > 0) add('bearer tokens', 'ok', `${active.length} active`);
+  const active = tokens?.filter((t) => !t.revoked_at && (!t.expires_at || Date.parse(t.expires_at) > now));
+  if (!active) add('bearer tokens', 'fail', `Cannot read ${store.file}. Check file permissions and JSON contents.`);
+  else if (active.length > 0) add('bearer tokens', 'ok', `${active.length} active`);
   else if (config.oauth) add('bearer tokens', 'ok', 'none (OAuth pairing is enabled)');
   else add('bearer tokens', 'warn', 'none yet: run "cc-mcp token create --label <client>"');
 
@@ -176,7 +179,8 @@ async function checkService(config: Config, backend: ServiceBackend, add: Add): 
 async function checkUpdates(config: Config, add: Add): Promise<void> {
   if (!config.autoUpdate) return add('auto-update', 'ok', 'off (CC_MCP_AUTO_UPDATE=false)');
   const paths = appPaths(config.home);
-  const state = await readState(paths);
+  const state = await readState(paths).catch(() => undefined);
+  if (!state) return add('auto-update', 'fail', `Cannot read ${paths.state}. Check file permissions and JSON contents.`);
   const install = state.install ?? (await detectInstall(packageRoot(), systemExec));
   if (install.kind === 'unknown') return add('auto-update', 'warn', 'this install is neither an npm global install nor a git checkout with an origin, so it cannot update itself');
   if (install.kind === 'git' && (await systemExec('pnpm', ['--version'])).code !== 0) return add('auto-update', 'warn', 'installed from source, but pnpm was not found and source updates need it: run "corepack enable"');
