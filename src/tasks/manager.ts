@@ -7,6 +7,7 @@ import { UserError } from '../errors.js';
 import type { Logger } from '../log.js';
 import { sleep } from '../util/fs.js';
 import { processMatches } from '../util/process.js';
+import { dropPendingMessages } from './eventlog.js';
 import { pageEvents, type EventPageOptions } from './events.js';
 import { Scheduler, type SchedulerOptions } from './scheduler.js';
 import { parseQuery, searchTasks } from './search.js';
@@ -172,7 +173,7 @@ export class TaskManager {
       if (s.state !== 'queued') return false;
       s.state = 'cancelled';
       s.finishedAt = new Date().toISOString();
-      await this.store.removeInbox(id, (await this.store.readInbox(id)).map((m) => m.name));
+      await dropPendingMessages(this.store, id, s);
       return true;
     });
     if (wasQueued) return this.get(principal, id);
@@ -195,9 +196,9 @@ export class TaskManager {
     await this.load(principal, id);
 
     const action = await this.store.withAdmission(id, (reserve) => this.store.updateStatus(id, async (s) => {
-      if ((await this.store.readInbox(id)).length >= MAX_PENDING_MESSAGES) throw new UserError('too many pending messages for this task');
       const entry = { text: message, from: principal.label, ts: new Date().toISOString() };
       if (!isTerminal(s.state)) {
+        if ((await this.store.inboxNames(id)).length >= MAX_PENDING_MESSAGES) throw new UserError('too many pending messages for this task');
         if (mode === 'resume') throw new UserError('task is still active; use mode "join" or "interrupt"');
         const interrupt = mode === 'interrupt' && s.state === 'running';
         await this.store.pushInbox(id, { ...entry, interrupt });
@@ -205,6 +206,8 @@ export class TaskManager {
       }
       if (mode === 'join') throw new UserError('task is not running; use mode "resume" or "auto" to start a new turn in the same session');
       await reserve();
+      // Older servers could leave a full inbox behind after losing a runner.
+      await dropPendingMessages(this.store, id, s);
       await this.store.pushInbox(id, { ...entry, interrupt: false });
       await rm(this.store.cancelMarker(id), { force: true });
       s.state = 'queued';
