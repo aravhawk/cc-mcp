@@ -1,7 +1,21 @@
 import { searchText } from './events.js';
 import type { TaskStore } from './store.js';
+import type { TaskStatus } from './types.js';
 
 const MAX_EVENT_BYTES = 200_000;
+
+/** Under the status lock, discard exactly the messages counted in the transcript. */
+export async function dropPendingMessages(store: TaskStore, id: string, status: TaskStatus, writer?: EventLog): Promise<void> {
+  const names = await store.inboxNames(id);
+  if (!names.length) return;
+  await store.removeInbox(id, names);
+  // Without a runner, recover the cursor from disk. A broken log must not block cancellation.
+  const log = writer ?? await EventLog.open(store, id).catch(() => undefined);
+  if (!log) return;
+  log.marker('messages_dropped', { count: names.length });
+  await log.flush();
+  status.eventCount = log.count;
+}
 
 /** Serialised writer for a task's transcript and its search text. Oversized events are stored as a preview. */
 export class EventLog {

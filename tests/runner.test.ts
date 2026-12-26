@@ -213,6 +213,24 @@ describe('runner edge cases', () => {
     }
   });
 
+  it('counts a follow-up arriving while a failed turn flushes its transcript', async () => {
+    const { store, id } = await queued('FAIL', '20');
+    const flush = EventLog.prototype.flush;
+    const spy = vi.spyOn(EventLog.prototype, 'flush').mockImplementationOnce(async function (this: EventLog) {
+      await store.pushInbox(id, { text: 'late', from: 'x', ts: 'then', interrupt: false });
+      await flush.call(this);
+    });
+    onTestFinished(() => { spy.mockRestore(); });
+    await runTask({ taskDir: store.dir(id), claudeBin: fakeClaude });
+    const drops: unknown[] = [];
+    await store.scanEvents(id, ({ event }) => {
+      if (event.subtype === 'messages_dropped') drops.push(event.count);
+      return true;
+    });
+    expect(drops).toEqual([1]);
+    expect(await store.readInbox(id)).toEqual([]);
+  });
+
   it('rechecks a stale heartbeat under lock and keeps the refreshed runner in its slot', async () => {
     const { store, id, dataDir } = await queued('live', '15');
     await store.updateStatus(id, (s) => {
@@ -230,6 +248,33 @@ describe('runner edge cases', () => {
       const result = await waitFor(() => attempt.mock.results[0]);
       await result.value;
       expect((await store.getStatus(id))?.state).toBe('running');
+    } finally {
+      scheduler.stop();
+    }
+  });
+
+  it.each(['lost runner', 'failed launch'])('discards the inbox and records the drop on a %s', async (failure) => {
+    const { store, id, dataDir } = await queued('obsolete', '19');
+    await store.appendEvent(id, { seq: 4, ts: 'then', event: { type: 'system' } });
+    if (failure === 'lost runner') {
+      await store.updateStatus(id, (s) => {
+        s.state = 'running';
+        s.heartbeatAt = new Date(0).toISOString();
+      });
+    } else {
+      mkdirSync(store.logPath(id, 'runner.log'));
+    }
+    const scheduler = new Scheduler(loadConfig({ CC_MCP_HOME: dataDir }), store, createLogger('silent'));
+    try {
+      await scheduler.start();
+      const final = await waitFor(async () => {
+        const s = await store.getStatus(id);
+        return s?.state === 'failed' && s;
+      });
+      expect(await store.readInbox(id)).toEqual([]);
+      expect(final.eventCount).toBe(5);
+      const log = await EventLog.open(store, id);
+      expect(log.count).toBe(5);
     } finally {
       scheduler.stop();
     }

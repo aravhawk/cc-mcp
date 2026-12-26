@@ -102,16 +102,19 @@ export class TaskStore {
     await rename(tmp, join(dir, name));
   }
 
+  async inboxNames(id: string): Promise<string[]> {
+    try {
+      return (await readdir(join(this.dir(id), 'inbox'))).filter((n) => n.endsWith('.json') && !n.startsWith('.')).sort();
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw err;
+    }
+  }
+
   async readInbox(id: string): Promise<Array<{ name: string; message: InboxMessage }>> {
     const dir = join(this.dir(id), 'inbox');
-    let names: string[];
-    try {
-      names = (await readdir(dir)).filter((n) => n.endsWith('.json') && !n.startsWith('.')).sort();
-    } catch {
-      return [];
-    }
     const out: Array<{ name: string; message: InboxMessage }> = [];
-    for (const name of names) {
+    for (const name of await this.inboxNames(id)) {
       try {
         out.push({ name, message: JSON.parse(await readFile(join(dir, name), 'utf8')) as InboxMessage });
       } catch {
@@ -129,7 +132,7 @@ export class TaskStore {
     await appendFile(this.file(id, 'events.jsonl'), JSON.stringify(stored) + '\n', { mode: 0o600 });
   }
 
-  /** Only the runner opens the log for writing. Recover the last cursor, including across gaps. */
+  /** Recover the last cursor, including across gaps, before taking over as the sole writer. */
   async resumeEventLog(id: string): Promise<number> {
     const file = await open(this.file(id, 'events.jsonl'), 'a+', 0o600);
     try {

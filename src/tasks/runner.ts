@@ -6,7 +6,7 @@ import { finished } from 'node:stream/promises';
 import { redact, safeError } from '../redact.js';
 import { killGroup } from '../util/process.js';
 import { buildClaudeArgs } from './claude.js';
-import { EventLog } from './eventlog.js';
+import { dropPendingMessages, EventLog } from './eventlog.js';
 import { TaskStore } from './store.js';
 import type { TaskMeta, TaskState, UsageLimit } from './types.js';
 import { detectUsageLimit, structuredLimit, type StructuredLimit } from './usage-limit.js';
@@ -152,8 +152,6 @@ class TaskRunner {
       }
       if (turn.outcome === 'interrupted') continue;
 
-      const dropped = (await this.store.readInbox(this.id)).length;
-      if (dropped) this.log.marker('messages_dropped', { count: dropped });
       if (turn.outcome === 'cancelled') return this.finish('cancelled');
       if (turn.outcome === 'timed_out') return this.finish('timed_out', { error: `exceeded max_minutes (${this.meta.maxMinutes})` });
       return this.finish('failed', { error: turn.error, stopReason: turn.stopReason, usageLimit: turn.usageLimit });
@@ -181,7 +179,7 @@ class TaskRunner {
       if (extra.error) s.error = redact(extra.error);
       if (extra.stopReason) s.stopReason = extra.stopReason;
       if (extra.usageLimit) s.usageLimit = extra.usageLimit;
-      await this.store.removeInbox(this.id, (await this.store.readInbox(this.id)).map((m) => m.name));
+      await dropPendingMessages(this.store, this.id, s, this.log);
     });
   }
 

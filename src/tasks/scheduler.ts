@@ -5,6 +5,7 @@ import type { Config } from '../config.js';
 import type { Logger } from '../log.js';
 import { killGroup, processMatches } from '../util/process.js';
 import { buildChildEnv } from './env.js';
+import { dropPendingMessages } from './eventlog.js';
 import type { TaskStore } from './store.js';
 import { isTerminal, type TaskStatus } from './types.js';
 
@@ -75,10 +76,11 @@ export class Scheduler {
   /** Marks a task cancelled when its runner could not do it. With onlyIfStale, a live runner is left alone. */
   async forceCancel(id: string, onlyIfStale = false): Promise<void> {
     const sessionId = (await this.store.getMeta(id))?.sessionId;
-    await this.store.updateStatus(id, (s) => {
+    await this.store.updateStatus(id, async (s) => {
       if (isTerminal(s.state)) return;
       if (onlyIfStale && !this.isStale(s)) return;
       this.kill(id, sessionId, s);
+      await dropPendingMessages(this.store, id, s);
       s.state = 'cancelled';
       s.finishedAt = new Date().toISOString();
       delete s.runnerPid;
@@ -118,24 +120,23 @@ export class Scheduler {
   }
 
   private async launch(id: string): Promise<void> {
-    try {
-      // Spawning inside the status lock means the runner's own first update waits for us, and a
-      // task can never be launched twice.
-      await this.store.updateStatus(id, (s) => {
-        if (s.state !== 'queued') return;
+    // Keep launch and failure cleanup in the same lock so neither can race a cancel and resume.
+    await this.store.updateStatus(id, async (s) => {
+      if (s.state !== 'queued') return;
+      try {
         s.runnerPid = this.spawnRunner(id);
-        s.state = 'running';
-        s.heartbeatAt = new Date().toISOString();
-        s.startedAt ??= s.heartbeatAt;
-      });
-    } catch (err) {
-      this.log.error('failed to launch task', { task: id, error: (err as Error).message });
-      await this.store.updateStatus(id, (s) => {
+      } catch (err) {
+        this.log.error('failed to launch task', { task: id, error: (err as Error).message });
+        await dropPendingMessages(this.store, id, s);
         s.state = 'failed';
         s.error = 'could not launch runner';
         s.finishedAt = new Date().toISOString();
-      });
-    }
+        return;
+      }
+      s.state = 'running';
+      s.heartbeatAt = new Date().toISOString();
+      s.startedAt ??= s.heartbeatAt;
+    });
   }
 
   private spawnRunner(id: string): number {
@@ -159,9 +160,10 @@ export class Scheduler {
 
   private async reap(id: string): Promise<boolean> {
     const sessionId = (await this.store.getMeta(id))?.sessionId;
-    const reaped = await this.store.updateStatus(id, (s) => {
+    const reaped = await this.store.updateStatus(id, async (s) => {
       if (s.state !== 'running' || !this.isStale(s)) return false;
       this.kill(id, sessionId, s);
+      await dropPendingMessages(this.store, id, s);
       s.state = 'failed';
       s.error = 'runner process disappeared (host restarted or process was killed); send a message to resume the session';
       s.stopReason = 'runner_lost';
