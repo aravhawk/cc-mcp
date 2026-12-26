@@ -18,11 +18,25 @@ function toolResultText(content: unknown, max: number): string {
   return truncate(text, max);
 }
 
+function compactType(ev: Json): string {
+  switch (ev.type) {
+    case 'assistant':
+    case 'result':
+    case 'system':
+    case 'cc_mcp':
+      return ev.type;
+    case 'user':
+      return isObj(ev.message) && arr(ev.message.content).some((b) => isObj(b) && b.type === 'tool_result') ? 'tool_result' : 'user';
+    default:
+      return 'other';
+  }
+}
+
 /** A compact, LLM-friendly view of one stored stream-json event. */
 function compactEvent(stored: StoredEvent, maxChars: number): Json {
   const ev = stored.event;
   const base = { seq: stored.seq, ts: stored.ts };
-  const type = typeof ev.type === 'string' ? ev.type : 'other';
+  const type = compactType(ev);
   const message = isObj(ev.message) ? ev.message : {};
   const blocks = arr(message.content).filter(isObj);
 
@@ -38,7 +52,7 @@ function compactEvent(stored: StoredEvent, maxChars: number): Json {
       ...(calls.length ? { tool_calls: calls } : {}),
     };
   }
-  if (type === 'user') {
+  if (type === 'user' || type === 'tool_result') {
     if (typeof message.content === 'string') return { ...base, type, text: truncate(message.content, maxChars) };
     const results = blocks.filter((b) => b.type === 'tool_result');
     if (results.length) {
@@ -65,7 +79,7 @@ function compactEvent(stored: StoredEvent, maxChars: number): Json {
   }
   if (type === 'system') return { ...base, type, subtype: ev.subtype, model: ev.model, session_id: ev.session_id };
   if (type === 'cc_mcp') return { ...base, ...ev, type };
-  return { ...base, type: 'other', raw_type: type, data: stringify(ev, maxChars) };
+  return { ...base, type: 'other', raw_type: typeof ev.type === 'string' ? ev.type : 'other', data: stringify(ev, maxChars) };
 }
 
 /** The plain text of an event, appended to the task's search index. */
@@ -106,27 +120,25 @@ export async function pageEvents(store: TaskStore, id: string, opts: EventPageOp
   const maxChars = Math.min(Math.max(opts.maxChars ?? 2000, 100), 50_000);
   const render = (e: StoredEvent): Json => (opts.format === 'raw' ? { ...e } : compactEvent(e, maxChars));
   const wanted = opts.types?.length ? new Set(opts.types) : undefined;
-  const keep = (rendered: Json) => !wanted || wanted.has(String(rendered.type));
-
-  if (opts.tail) {
-    const { events, total } = await store.readTail(id, limit * 4);
-    // next_after lets a caller that tailed keep following new events with after=<next_after>.
-    const last = events[events.length - 1]?.seq ?? Math.max(opts.after ?? 0, 0);
-    return { events: events.map(render).filter(keep).slice(-limit), next_after: last, has_more: false, total };
-  }
-
   let cursor = Math.max(opts.after ?? 0, 0);
-  const out: Json[] = [];
-  for (;;) {
-    const batch = await store.readEvents(id, cursor, 200);
-    for (const event of batch.events) {
-      const rendered = render(event);
-      if (keep(rendered)) {
-        if (out.length >= limit) return { events: out, next_after: cursor, has_more: true };
-        out.push(rendered);
+  let total = 0;
+  let hasMore = false;
+  const out: StoredEvent[] = [];
+  await store.scanEvents(id, (event) => {
+    if (!opts.tail && event.seq <= cursor) return true;
+    total += 1;
+    if (!wanted || wanted.has(opts.format === 'raw' ? String(event.event.type) : compactType(event.event))) {
+      if (out.length === limit) {
+        if (!opts.tail) {
+          hasMore = true;
+          return false;
+        }
+        out.shift();
       }
-      cursor = event.seq;
+      out.push(event);
     }
-    if (!batch.hasMore) return { events: out, next_after: cursor, has_more: false };
-  }
+    cursor = event.seq;
+    return true;
+  });
+  return { events: out.map(render), next_after: cursor, has_more: hasMore, ...(opts.tail ? { total } : {}) };
 }

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Test double for the Claude Code CLI. Behaviour is driven by the prompt text.
+import { spawn } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
@@ -37,7 +38,14 @@ if (process.env.FAKE_CLAUDE_LOG) {
 
 const session = flag('--session-id') ?? flag('--resume') ?? 'no-session';
 const out = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
-process.on('SIGTERM', () => process.exit(143));
+process.on('SIGTERM', () => {
+  if (!prompt.includes('IGNORE_TERM')) process.exit(143);
+});
+
+if (prompt.includes('NULL_LINE')) out(null);
+if (prompt.includes('INHERITED_PIPE')) {
+  spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], { stdio: ['ignore', 'inherit', 'inherit'] }).unref();
+}
 
 out({ type: 'system', subtype: 'init', session_id: session, model: flag('--model'), cwd: process.cwd() });
 

@@ -14,7 +14,7 @@ export class EventLog {
   ) {}
 
   static async open(store: TaskStore, id: string): Promise<EventLog> {
-    return new EventLog(store, id, await store.countEvents(id));
+    return new EventLog(store, id, await store.resumeEventLog(id));
   }
 
   get count(): number {

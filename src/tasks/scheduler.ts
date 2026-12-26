@@ -106,8 +106,7 @@ export class Scheduler {
         const status = await this.store.getStatus(id);
         if (!status || isTerminal(status.state)) this.active.delete(id);
         else if (status.state === 'queued') queued.push({ id, queuedAt: status.queuedAt });
-        else if (this.isStale(status)) await this.reap(id);
-        else running += 1;
+        else if (!this.isStale(status) || !(await this.reap(id))) running += 1;
       }
       queued.sort((a, b) => a.queuedAt.localeCompare(b.queuedAt));
       for (const { id } of queued.slice(0, Math.max(0, this.config.maxConcurrent - running))) await this.launch(id);
@@ -158,10 +157,10 @@ export class Scheduler {
     }
   }
 
-  private async reap(id: string): Promise<void> {
+  private async reap(id: string): Promise<boolean> {
     const sessionId = (await this.store.getMeta(id))?.sessionId;
-    await this.store.updateStatus(id, (s) => {
-      if (s.state !== 'running') return;
+    const reaped = await this.store.updateStatus(id, (s) => {
+      if (s.state !== 'running' || !this.isStale(s)) return false;
       this.kill(id, sessionId, s);
       s.state = 'failed';
       s.error = 'runner process disappeared (host restarted or process was killed); send a message to resume the session';
@@ -169,8 +168,9 @@ export class Scheduler {
       s.finishedAt = new Date().toISOString();
       delete s.runnerPid;
       delete s.claudePid;
+      return true;
     });
-    this.active.delete(id);
-    this.log.warn('reaped lost runner', { task: id });
+    if (reaped) this.log.warn('reaped lost runner', { task: id });
+    return reaped;
   }
 }
