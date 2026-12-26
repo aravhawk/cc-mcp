@@ -1,12 +1,26 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import type * as FsPromises from 'node:fs/promises';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { vi } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import { checkNodeVersion, formatChecks, runDoctor } from '../src/commands/doctor.js';
 import { fakeClaude, root } from './helpers.js';
+
+// Give doctor a deterministic host while keeping each test's real temporary home.
+const host = vi.hoisted(() => ({ cloudflared: false }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof FsPromises>();
+  return {
+    ...fs,
+    access: (path: string, mode?: number) => path === '/etc/cloudflared/config.yml' ? Promise.reject(new Error('absent')) : fs.access(path, mode),
+    readdir: (path: string) => path === '/proc' ? Promise.resolve(host.cloudflared ? ['123'] : []) : fs.readdir(path),
+    readFile: (path: string, encoding: BufferEncoding) => path === '/proc/123/comm' ? Promise.resolve('cloudflared\n') : fs.readFile(path, encoding),
+  };
+});
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'cc-mcp-cli-')));
 afterAll(async () => rm(home, { recursive: true, force: true }));
@@ -148,6 +162,15 @@ describe('cc-mcp CLI', () => {
       const check = trust(await doctor({}, fakeHome));
       expect(check.status).toBe('warn');
       expect(check.detail).toContain('cloudflared config');
+    });
+
+    it('warns about a running tunnel even without a config file', async () => {
+      host.cloudflared = true;
+      try {
+        expect(trust(await doctor({}))).toMatchObject({ status: 'warn', detail: expect.stringContaining('cloudflared is running') });
+      } finally {
+        host.cloudflared = false;
+      }
     });
 
     it('is satisfied when the proxy is trusted, and quiet when there is no tunnel', async () => {

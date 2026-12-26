@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { ensureDir, readJson, updateJson, writeJsonAtomic } from '../util/fs.js';
@@ -11,6 +11,16 @@ export function newTaskId(now = Date.now()): string {
 }
 
 const TASK_ID = /^t_[a-z0-9]{10,}$/;
+
+function parseEvent(line: string): StoredEvent | undefined {
+  try {
+    const record = JSON.parse(line) as StoredEvent;
+    if (Number.isSafeInteger(record?.seq) && record.seq > 0 && record.event && typeof record.event === 'object') return record;
+  } catch {
+    // Readers can see an incomplete append.
+  }
+  return undefined;
+}
 
 export class TaskStore {
   readonly tasksDir: string;
@@ -35,8 +45,9 @@ export class TaskStore {
   async create(meta: TaskMeta, status: TaskStatus, firstMessage: InboxMessage): Promise<void> {
     await ensureDir(join(this.dir(meta.id), 'inbox'));
     await writeJsonAtomic(this.file(meta.id, 'meta.json'), meta);
-    await writeJsonAtomic(this.file(meta.id, 'status.json'), status);
     await this.pushInbox(meta.id, firstMessage);
+    // Publishing status makes the task eligible for recovery by the scheduler.
+    await writeJsonAtomic(this.file(meta.id, 'status.json'), status);
   }
 
   getMeta(id: string): Promise<TaskMeta | undefined> {
@@ -118,60 +129,55 @@ export class TaskStore {
     await appendFile(this.file(id, 'events.jsonl'), JSON.stringify(stored) + '\n', { mode: 0o600 });
   }
 
-  async countEvents(id: string): Promise<number> {
-    let count = 0;
+  /** Only the runner opens the log for writing. Recover the last cursor, including across gaps. */
+  async resumeEventLog(id: string): Promise<number> {
+    const file = await open(this.file(id, 'events.jsonl'), 'a+', 0o600);
     try {
-      for await (const line of createInterface({ input: createReadStream(this.file(id, 'events.jsonl')) })) if (line) count += 1;
-    } catch {
-      /* no events yet */
+      const { size } = await file.stat();
+      let end = size;
+      let suffix = Buffer.alloc(0);
+      while (end > 0) {
+        const start = Math.max(0, end - 64 * 1024);
+        const chunk = Buffer.alloc(end - start);
+        const { bytesRead } = await file.read(chunk, 0, chunk.length, start);
+        if (bytesRead !== chunk.length) throw new Error('short read while recovering transcript');
+        const data = Buffer.concat([chunk, suffix]);
+        let right = data.length;
+        while (right > 0) {
+          const newline = data.lastIndexOf(10, right - 1);
+          if (newline < 0 && start > 0) break;
+          const line = data.subarray(newline + 1, right);
+          const record = line.length ? parseEvent(line.toString('utf8')) : undefined;
+          if (start + right === size && line.length) {
+            // An interrupted append may have lost just the newline, or part of the JSON itself.
+            if (record) await file.appendFile('\n');
+            else await file.truncate(start + newline + 1);
+          }
+          if (record) return record.seq;
+          right = newline;
+        }
+        suffix = data.subarray(0, Math.max(0, right));
+        end = start;
+      }
+      return 0;
+    } finally {
+      await file.close();
     }
-    return count;
   }
 
-  /** Reads events with seq > after, up to limit, plus whether more remain. */
-  async readEvents(id: string, after: number, limit: number): Promise<{ events: StoredEvent[]; hasMore: boolean }> {
-    const events: StoredEvent[] = [];
-    let hasMore = false;
+  /** Scan once in sequence order. A false return stops the scan and closes the stream. */
+  async scanEvents(id: string, visit: (event: StoredEvent) => boolean): Promise<void> {
+    const input = createReadStream(this.file(id, 'events.jsonl'));
     try {
-      for await (const line of createInterface({ input: createReadStream(this.file(id, 'events.jsonl')) })) {
-        if (!line) continue;
-        let parsed: StoredEvent;
-        try {
-          parsed = JSON.parse(line) as StoredEvent;
-        } catch {
-          continue;
-        }
-        if (parsed.seq <= after) continue;
-        if (events.length >= limit) {
-          hasMore = true;
-          break;
-        }
-        events.push(parsed);
+      for await (const line of createInterface({ input })) {
+        const record = parseEvent(line);
+        if (record && !visit(record)) break;
       }
-    } catch {
-      /* no events yet */
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    } finally {
+      input.destroy();
     }
-    return { events, hasMore };
-  }
-
-  async readTail(id: string, limit: number): Promise<{ events: StoredEvent[]; total: number }> {
-    const ring: StoredEvent[] = [];
-    let total = 0;
-    try {
-      for await (const line of createInterface({ input: createReadStream(this.file(id, 'events.jsonl')) })) {
-        if (!line) continue;
-        try {
-          ring.push(JSON.parse(line) as StoredEvent);
-        } catch {
-          continue;
-        }
-        total += 1;
-        if (ring.length > limit) ring.shift();
-      }
-    } catch {
-      /* no events yet */
-    }
-    return { events: ring, total };
   }
 
   async appendSearchText(id: string, text: string): Promise<void> {

@@ -1,9 +1,12 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
+import { EventLog } from '../src/tasks/eventlog.js';
 import { loadConfig } from '../src/config.js';
 import { createLogger } from '../src/log.js';
 import { runTask } from '../src/tasks/runner.js';
@@ -12,7 +15,7 @@ import { processMatches } from '../src/util/process.js';
 import { TaskStore } from '../src/tasks/store.js';
 import type { TaskMeta, TaskStatus } from '../src/tasks/types.js';
 import { taskView } from '../src/tasks/view.js';
-import { fakeClaude, startTestServer, waitFor, type TestServer } from './helpers.js';
+import { fakeClaude, root, startTestServer, waitFor, type TestServer } from './helpers.js';
 
 let srv: TestServer | undefined;
 afterEach(async () => {
@@ -21,6 +24,16 @@ afterEach(async () => {
 });
 
 describe('detached runner', () => {
+  it('escalates signal cancellation when the child ignores SIGTERM', async () => {
+    srv = await startTestServer();
+    const c = await srv.client(await srv.token());
+    const { data } = await c.call('start_task', { prompt: 'IGNORE_TERM SLEEP:15000' });
+    const store = new TaskStore(srv.config.dataDir);
+    await waitFor(async () => (await store.getStatus(data.id))?.sessionEstablished);
+    const cancel = await c.call('cancel_task', { task_id: data.id });
+    expect(cancel.data.state).toBe('cancelled');
+  });
+
   it('survives a server restart and keeps its task state', async () => {
     srv = await startTestServer();
     const c = await srv.client(await srv.token('t'));
@@ -136,6 +149,7 @@ describe('detached runner', () => {
 describe('runner edge cases', () => {
   async function queued(prompt: string, seed: string) {
     const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'cc-mcp-runner-')));
+    onTestFinished(() => rm(dataDir, { recursive: true, force: true }));
     const store = new TaskStore(dataDir);
     const cwd = join(dataDir, 'work');
     mkdirSync(cwd);
@@ -149,6 +163,130 @@ describe('runner edge cases', () => {
     await store.create(meta, status, { text: prompt, interrupt: false, from: 'x', ts: now });
     return { store, id, dataDir };
   }
+
+  it('does not publish a queued task if its initial inbox write fails', async () => {
+    const { store, id } = await queued('first', '10');
+    const other = 't_0000000011abc';
+    vi.spyOn(store, 'pushInbox').mockRejectedValueOnce(new Error('inbox unavailable'));
+    const meta = { ...(await store.getMeta(id))!, id: other };
+    await expect(store.create(meta, (await store.getStatus(id))!, { text: 'first', from: 'x', ts: meta.createdAt, interrupt: false }))
+      .rejects.toThrow('inbox unavailable');
+    expect(await store.getStatus(other)).toBeUndefined();
+  });
+
+  it('records the live child before the first heartbeat', async () => {
+    const { store, id } = await queued('SLEEP:10000', '12');
+    const run = runTask({ taskDir: store.dir(id), claudeBin: fakeClaude, heartbeatMs: 60000, pollMs: 20 });
+    try {
+      const status = await waitFor(async () => {
+        const s = await store.getStatus(id);
+        return s?.sessionEstablished && s;
+      });
+      expect(processMatches(status.claudePid, (await store.getMeta(id))!.sessionId)).toBe(true);
+    } finally {
+      await store.setCancelMarker(id);
+      await run;
+    }
+  });
+
+  it('finishes a successful turn even if a descendant inherited its pipes', async () => {
+    const { store, id } = await queued('INHERITED_PIPE', '13');
+    await store.updateMeta(id, (meta) => { meta.maxMinutes = 0.025; });
+    await runTask({ taskDir: store.dir(id), claudeBin: fakeClaude, pollMs: 50, killGraceMs: 50 });
+    expect(await store.getStatus(id)).toMatchObject({ state: 'completed', result: 'Answer: INHERITED_PIPE' });
+  });
+
+  it('flushes the transcript before publishing completion', async () => {
+    const { store, id } = await queued('complete', '14');
+    const flush = EventLog.prototype.flush;
+    let stateAtFlush: string | undefined;
+    const spy = vi.spyOn(EventLog.prototype, 'flush').mockImplementationOnce(async function (this: EventLog) {
+      stateAtFlush = (await store.getStatus(id))?.state;
+      await flush.call(this);
+    });
+    try {
+      await runTask({ taskDir: store.dir(id), claudeBin: fakeClaude });
+      expect(stateAtFlush).toBe('running');
+      expect((await store.getStatus(id))?.state).toBe('completed');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('rechecks a stale heartbeat under lock and keeps the refreshed runner in its slot', async () => {
+    const { store, id, dataDir } = await queued('live', '15');
+    await store.updateStatus(id, (s) => {
+      s.state = 'running';
+      s.heartbeatAt = new Date(0).toISOString();
+    });
+    const update = store.updateStatus.bind(store);
+    const attempt = vi.spyOn(store, 'updateStatus').mockImplementationOnce(async (taskId, change) => {
+      await update(id, (s) => { s.heartbeatAt = new Date().toISOString(); });
+      return update(taskId, change);
+    });
+    const scheduler = new Scheduler(loadConfig({ CC_MCP_HOME: dataDir }), store, createLogger('silent'));
+    try {
+      await scheduler.start();
+      const result = await waitFor(() => attempt.mock.results[0]);
+      await result.value;
+      expect((await store.getStatus(id))?.state).toBe('running');
+    } finally {
+      scheduler.stop();
+    }
+  });
+
+  it.each(['NULL_LINE', 'unwritable stderr log'])('survives %s and persists the final result', async (prompt) => {
+    const { store, id } = await queued(prompt, '16');
+    if (prompt === 'unwritable stderr log') mkdirSync(store.logPath(id, 'stderr.log'));
+    const runner = spawnSync(process.execPath, [join(root, 'dist/runner-main.js'), store.dir(id), fakeClaude], { encoding: 'utf8' });
+    expect(runner.status, runner.stderr).toBe(0);
+    expect(await store.getStatus(id)).toMatchObject({ state: 'completed', result: 'Answer: ' + prompt });
+  });
+
+  it('unregisters signal handlers when the initial status write fails', async () => {
+    const { store, id } = await queued('start', '17');
+    const signals = ['SIGTERM', 'SIGINT'] as const;
+    const counts = () => signals.map((signal) => process.listenerCount(signal));
+    const before = counts();
+    const write = vi.spyOn(TaskStore.prototype, 'updateStatus').mockRejectedValueOnce(new Error('status unavailable'));
+    try {
+      await expect(runTask({ taskDir: store.dir(id), claudeBin: fakeClaude })).rejects.toThrow('status unavailable');
+      expect(counts()).toEqual(before);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it.each(['cancel before', 'cancel during', 'timeout during'])('handles %s repository preparation', async (when) => {
+    const { store, id, dataDir } = await queued('clone', '18');
+    await store.updateMeta(id, (meta) => {
+      if (when === 'timeout during') meta.maxMinutes = 0.01;
+      meta.workspace = 'repo_url';
+      meta.repoUrl = 'https://example.com/owner/repo';
+    });
+    const started = join(dataDir, 'clone-started');
+    const completed = join(dataDir, 'clone-completed');
+    writeFileSync(join(dataDir, 'git'), `#!/usr/bin/env node
+      const fs = require('node:fs');
+      fs.writeFileSync(${JSON.stringify(started)}, '');
+      setTimeout(() => fs.writeFileSync(${JSON.stringify(completed)}, ''), 1500);
+    `, { mode: 0o755 });
+    vi.stubEnv('PATH', dataDir + ':' + process.env.PATH);
+    try {
+      if (when === 'cancel before') await store.setCancelMarker(id);
+      const run = runTask({ taskDir: store.dir(id), claudeBin: fakeClaude, pollMs: 20, killGraceMs: 50 });
+      if (when === 'cancel during') {
+        await waitFor(() => existsSync(started));
+        await store.setCancelMarker(id);
+      }
+      await run;
+      expect(await store.getStatus(id)).toMatchObject({ state: when === 'timeout during' ? 'timed_out' : 'cancelled', turns: 0 });
+      expect(existsSync(started)).toBe(when !== 'cancel before');
+      expect(existsSync(completed)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it('reports a subscription limit as such, with the reset time and how to continue', async () => {
     const { store, id } = await queued('USAGE_LIMIT', '03');

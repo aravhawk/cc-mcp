@@ -1,8 +1,8 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { createWriteStream, existsSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { createInterface } from 'node:readline';
-import { promisify } from 'node:util';
+import { finished } from 'node:stream/promises';
 import { redact, safeError } from '../redact.js';
 import { killGroup } from '../util/process.js';
 import { buildClaudeArgs } from './claude.js';
@@ -11,7 +11,6 @@ import { TaskStore } from './store.js';
 import type { TaskMeta, TaskState, UsageLimit } from './types.js';
 import { detectUsageLimit, structuredLimit, type StructuredLimit } from './usage-limit.js';
 
-const execFileAsync = promisify(execFile);
 const MAX_STDERR_LOG_BYTES = 1_000_000;
 
 export interface RunnerOptions {
@@ -53,7 +52,7 @@ function assistantText(event: Record<string, unknown>): string {
  * takes the queued messages, runs one Claude Code turn with them, and stops when the inbox stays empty.
  */
 class TaskRunner {
-  private child?: ChildProcess;
+  private terminate?: () => void;
   private cancelRequested = false;
   private readonly runStart = Date.now();
   private readonly heartbeatMs: number;
@@ -86,11 +85,20 @@ class TaskRunner {
   async run(): Promise<void> {
     const onSignal = () => {
       this.cancelRequested = true;
-      killGroup(this.child?.pid, 'SIGTERM');
+      this.terminate?.();
     };
     process.on('SIGTERM', onSignal);
     process.on('SIGINT', onSignal);
+    try {
+      await this.supervise();
+    } finally {
+      process.off('SIGTERM', onSignal);
+      process.off('SIGINT', onSignal);
+      await this.log.flush();
+    }
+  }
 
+  private async supervise(): Promise<void> {
     await this.store.updateStatus(this.id, (s) => {
       s.state = 'running';
       s.runnerPid = process.pid;
@@ -100,24 +108,24 @@ class TaskRunner {
     const heartbeat = setInterval(() => {
       this.store
         .updateStatus(this.id, (s) => {
+          if (s.state !== 'running' || s.runnerPid !== process.pid) return;
           s.heartbeatAt = new Date().toISOString();
-          s.claudePid = this.child?.pid;
           s.eventCount = this.log.count;
         })
         .catch(() => undefined);
     }, this.heartbeatMs);
 
     try {
-      const cloneError = await this.cloneIfNeeded();
-      if (cloneError) await this.finish('failed', { error: cloneError, stopReason: 'prepare_failed' });
+      if (this.cancelRequested || existsSync(this.store.cancelMarker(this.id))) return await this.finish('cancelled');
+      const clone = await this.cloneIfNeeded();
+      if (this.cancelRequested) await this.finish('cancelled');
+      else if (clone?.timedOut) await this.finish('timed_out', { error: `exceeded max_minutes (${this.meta.maxMinutes})` });
+      else if (clone?.error) await this.finish('failed', { error: clone.error, stopReason: 'prepare_failed' });
       else await this.loop();
     } catch (err) {
       await this.finish('failed', { error: `runner error: ${safeError(err)}`, stopReason: 'runner_error' }).catch(() => undefined);
     } finally {
       clearInterval(heartbeat);
-      await this.log.flush();
-      process.off('SIGTERM', onSignal);
-      process.off('SIGINT', onSignal);
     }
   }
 
@@ -126,6 +134,7 @@ class TaskRunner {
       if (this.cancelRequested || existsSync(this.store.cancelMarker(this.id))) return this.finish('cancelled');
       const messages = await this.takeInbox();
       if (messages.length === 0) {
+        await this.log.flush();
         // Re-check under the status lock so a message that lands now still gets its turn.
         const idle = await this.store.updateStatus(this.id, async (s) => {
           if ((await this.store.readInbox(this.id)).length > 0) return false;
@@ -176,19 +185,80 @@ class TaskRunner {
     });
   }
 
-  private async cloneIfNeeded(): Promise<string | undefined> {
+  private async cloneIfNeeded(): Promise<{ error?: string; timedOut: boolean } | undefined> {
     if (this.meta.workspace !== 'repo_url' || existsSync(`${this.meta.cwd}/.git`)) return undefined;
     this.log.marker('clone_start', { repo_url: this.meta.repoUrl });
-    try {
-      await execFileAsync(
-        'git',
-        ['-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', 'clone', '--depth', '1', '--', this.meta.repoUrl ?? '', this.meta.cwd],
-        { timeout: 180_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
-      );
-      return undefined;
-    } catch (err) {
-      return `git clone failed: ${safeError(err).split('\n')[0]}`;
-    }
+    const proc = spawn(
+      'git',
+      ['-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', 'clone', '--depth', '1', '--', this.meta.repoUrl ?? '', this.meta.cwd],
+      { detached: true, stdio: 'ignore', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
+    );
+    let error: string | undefined;
+    proc.once('error', (err) => { error = safeError(err); });
+    const { exitCode, timedOut } = await this.watchChild(proc, 'clone').closed;
+    if (exitCode === 0 && !timedOut) return undefined;
+    return { timedOut, error: `git clone failed: ${error ?? proc.signalCode ?? `exit code ${exitCode}`}` };
+  }
+
+  private watchChild(proc: ChildProcess, kind: 'turn' | 'clone') {
+    const started = Date.now();
+    let timedOut = false;
+    let interrupted = false;
+    let escalation: NodeJS.Timeout | undefined;
+    let exited = false;
+    const terminate = () => {
+      if (exited || escalation) return;
+      killGroup(proc.pid, 'SIGTERM');
+      escalation = setTimeout(() => killGroup(proc.pid, 'SIGKILL'), this.killGraceMs).unref();
+    };
+    this.terminate = terminate;
+    const watcher = setInterval(() => {
+      void (async () => {
+        if (exited || this.cancelRequested || escalation) return;
+        if (existsSync(this.store.cancelMarker(this.id))) {
+          this.cancelRequested = true;
+          return terminate();
+        }
+        if (Date.now() - this.runStart > this.meta.maxMinutes * 60_000) {
+          timedOut = true;
+          return terminate();
+        }
+        if (kind === 'clone') {
+          if (Date.now() - started >= 180_000) terminate();
+          return;
+        }
+        if ((await this.store.readInbox(this.id)).some((i) => i.message.interrupt) && !exited) {
+          interrupted = true;
+          terminate();
+        }
+      })().catch(() => undefined);
+    }, this.pollMs);
+    if (this.cancelRequested) terminate();
+
+    const cleanup = () => {
+      exited = true;
+      clearInterval(watcher);
+      clearTimeout(escalation);
+      this.terminate = undefined;
+    };
+    proc.once('exit', () => {
+      cleanup();
+      // Descendants may hold the pipes open. Stop the group before waiting for close.
+      if (proc.pid) {
+        try {
+          process.kill(-proc.pid, 'SIGKILL');
+        } catch {
+          // The group is already gone. Its leader's pid is no longer ours to signal.
+        }
+      }
+    });
+    const closed = new Promise<{ exitCode: number | null; timedOut: boolean; interrupted: boolean }>((resolve) => {
+      proc.once('close', (exitCode) => {
+        if (!exited) cleanup(); // A failed spawn emits close without exit.
+        resolve({ exitCode, timedOut, interrupted });
+      });
+    });
+    return { closed, terminate };
   }
 
   private async runTurn(prompt: string): Promise<TurnResult> {
@@ -203,21 +273,16 @@ class TaskRunner {
     let lastText = '';
     let apiErrorText = '';
     let refusal: StructuredLimit | undefined;
-    let sawSession = false;
+    let sessionWrite: Promise<void> | undefined;
     let spawnError: string | undefined;
     let stderrTail = '';
-    let timedOut = false;
-    let interrupted = false;
     let stderrBytes = 0;
-    const stderrLog = createWriteStream(this.store.logPath(this.id, 'stderr.log'), { flags: 'a', mode: 0o600 });
-
     const proc = spawn(this.opts.claudeBin, buildClaudeArgs(meta, status), {
       cwd: meta.cwd,
       env: process.env,
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: true,
     });
-    this.child = proc;
     proc.on('error', (err) => {
       spawnError =
         (err as NodeJS.ErrnoException).code === 'ENOENT'
@@ -225,12 +290,13 @@ class TaskRunner {
           : safeError(err);
     });
     proc.stdin?.on('error', () => undefined);
-    proc.stdin?.end(prompt);
 
+    const stderrLog = createWriteStream(this.store.logPath(this.id, 'stderr.log'), { flags: 'a', mode: 0o600 });
+    const stderrDone = finished(stderrLog).catch(() => log.marker('stderr_log_failed'));
     proc.stderr?.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf8');
       stderrTail = (stderrTail + text).slice(-4000);
-      if (stderrBytes < MAX_STDERR_LOG_BYTES) {
+      if (!stderrLog.destroyed && stderrBytes < MAX_STDERR_LOG_BYTES) {
         stderrBytes += chunk.length;
         stderrLog.write(redact(text));
       }
@@ -243,13 +309,13 @@ class TaskRunner {
         let event: Record<string, unknown>;
         try {
           event = JSON.parse(line) as Record<string, unknown>;
+          if (!event || typeof event !== 'object' || Array.isArray(event)) throw new Error('not a stream event');
         } catch {
           log.append({ type: 'raw', text: redact(line.slice(0, 2000)) });
           return;
         }
-        if (!sawSession && typeof event.session_id === 'string') {
-          sawSession = true;
-          this.store.updateStatus(this.id, (s) => void (s.sessionEstablished = true)).catch(() => undefined);
+        if (!sessionWrite && typeof event.session_id === 'string') {
+          sessionWrite = this.store.updateStatus(this.id, (s) => void (s.sessionEstablished = true)).catch(() => undefined);
         }
         if (event.type === 'assistant') {
           lastText = assistantText(event) || lastText;
@@ -263,43 +329,26 @@ class TaskRunner {
       lines.on('close', resolve);
     });
 
-    const terminate = () => {
-      killGroup(proc.pid, 'SIGTERM');
-      setTimeout(() => killGroup(proc.pid, 'SIGKILL'), this.killGraceMs).unref();
-    };
-    const watcher = setInterval(() => {
-      void (async () => {
-        if (this.cancelRequested) return;
-        if (existsSync(this.store.cancelMarker(this.id))) {
-          this.cancelRequested = true;
-          return terminate();
-        }
-        if (!timedOut && Date.now() - this.runStart > meta.maxMinutes * 60_000) {
-          timedOut = true;
-          return terminate();
-        }
-        if (!interrupted && (await this.store.readInbox(this.id)).some((i) => i.message.interrupt)) {
-          interrupted = true;
-          terminate();
-        }
-      })().catch(() => undefined);
-    }, this.pollMs);
-    if (this.cancelRequested) terminate();
-
-    const exitCode = await new Promise<number | null>((resolve) => {
-      proc.on('close', resolve);
-      proc.on('error', () => resolve(null));
-    });
-    clearInterval(watcher);
+    const { closed, terminate } = this.watchChild(proc, 'turn');
+    if (proc.pid) {
+      try {
+        await this.store.updateStatus(this.id, (s) => void (s.claudePid = proc.pid));
+        proc.stdin.end(prompt);
+      } catch (err) {
+        spawnError = safeError(err);
+        terminate();
+      }
+    }
+    const { exitCode, timedOut, interrupted } = await closed;
     await stdoutDone;
     stderrLog.end();
-    killGroup(proc.pid, 'SIGKILL');
-    this.child = undefined;
+    await Promise.all([sessionWrite, stderrDone]);
 
     await this.store.updateStatus(this.id, (s) => {
+      delete s.claudePid;
       s.turns += 1;
       s.costUsd += lastResult?.total_cost_usd ?? 0;
-      s.sessionEstablished ||= sawSession;
+      s.sessionEstablished ||= !!sessionWrite;
       s.eventCount = log.count;
     });
 
