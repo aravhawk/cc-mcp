@@ -48,6 +48,9 @@ export async function applyUpdate(deps: ApplyDeps, version: string): Promise<'up
     throw err;
   };
   return withLock(join(paths.dir, 'update'), async () => {
+    // A second updater can finish between planning and acquiring this lock.
+    const previous = await currentTarget(paths);
+    if (releaseDirOf(paths, previous) === version) throw new UserError(`${version} is already current`);
     const stageDir = join(paths.releases, `.stage-${process.pid}`);
     const releaseDir = join(paths.releases, version);
     await rm(stageDir, { recursive: true, force: true });
@@ -65,7 +68,6 @@ export async function applyUpdate(deps: ApplyDeps, version: string): Promise<'up
       throw err;
     }
 
-    const previous = await currentTarget(paths);
     const since = Date.now();
     say(`Switching to ${version} and restarting (running tasks keep going)`);
     await pointCurrent(paths, target);

@@ -35,6 +35,11 @@ describe('parsePublicUrl', () => {
 });
 
 describe('parseConfig', () => {
+  it('rejects a version prefix without a release number', () => {
+    expect(() => loadConfig({ CC_MCP_PIN_VERSION: 'v' })).toThrow(/CC_MCP_PIN_VERSION/);
+    expect(loadConfig({ CC_MCP_PIN_VERSION: 'v1.2.3' }).pinVersion).toBe('1.2.3');
+  });
+
   it('accepts a bare hostname in CC_MCP_PUBLIC_URL, so a value saved by hand still works', () => {
     const { config, problems } = parseConfig({ CC_MCP_PUBLIC_URL: 'cc.aravhawk.com' });
     expect(problems).toEqual([]);

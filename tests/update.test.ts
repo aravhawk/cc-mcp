@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
-import { readdir } from 'node:fs/promises';
+import { readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { version as cliVersion } from '../src/version.js';
 import { describe, expect, it } from 'vitest';
 import { planUpdate } from '../src/commands/update.js';
 import type { ExecResult, ServiceBackend } from '../src/service/backend.js';
@@ -178,6 +180,18 @@ describe('applyUpdate', () => {
     config: { host: '127.0.0.1', port: 0, dataDir: s.home }, healthy,
   });
 
+  it('protects the current release if another updater already installed the planned version', async ({ onTestFinished }) => {
+    const s = setup();
+    onTestFinished(() => rm(s.home, { recursive: true, force: true }));
+    const current = join(s.paths.releases, '2.0.0', 'pkg');
+    mkdirSync(current, { recursive: true });
+    writeFileSync(join(current, 'marker'), 'original build');
+    await pointCurrent(s.paths, current);
+    await expect(applyUpdate(deps(s, async () => true), '2.0.0')).rejects.toThrow(/already current/);
+    expect(await readFile(join(current, 'marker'), 'utf8')).toBe('original build');
+    expect(s.events).toEqual([]);
+  });
+
   it('swaps the link, restarts, and keeps the previous release for rollback', async () => {
     const s = setup();
     await pointCurrent(s.paths, s.old);
@@ -240,6 +254,27 @@ describe('applyUpdate', () => {
 });
 
 describe('planUpdate', () => {
+  it('checks updates and downgrades against the installed service even with an older CLI', async ({ onTestFinished }) => {
+    const home = tmp();
+    onTestFinished(() => rm(home, { recursive: true, force: true }));
+    const paths = appPaths(home);
+    const origin = join(home, 'origin.git');
+    execFileSync('git', ['init', '--quiet', '--bare', origin]);
+    await updateState(paths, (s) => void (s.install = { kind: 'git', origin }));
+    const installed = join(paths.releases, '99.0.0');
+    mkdirSync(installed, { recursive: true });
+    writeFileSync(join(installed, 'package.json'), JSON.stringify({ version: '99.0.0' }));
+    await pointCurrent(paths, installed);
+    const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+    const check = (to: string) => execFileSync(process.execPath, [cli, 'update', '--check', '--to', to], {
+      env: { PATH: process.env.PATH, HOME: home, CC_MCP_HOME: home }, encoding: 'utf8',
+    });
+    expect(check('99.0.0')).toContain('nothing (already running it)');
+    const rollback = check(cliVersion);
+    expect(rollback).toContain('running  99.0.0');
+    expect(rollback).toContain(`next     ${cliVersion}`);
+  });
+
   const plan = async (opts: { latest?: string; running?: string; pin?: string; to?: string; auto?: boolean; failed?: string }) => {
     const paths = appPaths(tmp());
     if (opts.failed) await updateState(paths, (s) => void (s.failed = { version: opts.failed!, at: 'now', reason: 'unhealthy' }));

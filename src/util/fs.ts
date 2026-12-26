@@ -20,8 +20,13 @@ export async function readJson<T>(file: string): Promise<T | undefined> {
 export async function writeJsonAtomic(file: string, data: unknown, mode = 0o600): Promise<void> {
   await ensureDir(dirname(file));
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  await writeFile(tmp, JSON.stringify(data, null, 2) + '\n', { mode });
-  await rename(tmp, file);
+  try {
+    await writeFile(tmp, JSON.stringify(data, null, 2) + '\n', { mode });
+    await rename(tmp, file);
+  } catch (err) {
+    await rm(tmp, { force: true }).catch(() => undefined);
+    throw err;
+  }
 }
 
 /** A lock is stale when its holder process is gone, or when it is simply too old. */

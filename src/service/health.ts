@@ -10,7 +10,7 @@ export interface ServerInfo {
 
 export const serverInfoFile = (config: Pick<Config, 'dataDir'>): string => join(config.dataDir, 'state', 'server.json');
 
-const loopbackUrl = (config: Pick<Config, 'host' | 'port'>): string => {
+export const loopbackUrl = (config: Pick<Config, 'host' | 'port'>): string => {
   const host = ['0.0.0.0', '::', ''].includes(config.host) ? '127.0.0.1' : config.host.includes(':') ? `[${config.host}]` : config.host;
   return `http://${host}:${config.port}`;
 };

@@ -10,7 +10,8 @@ import { processMatches } from '../util/process.js';
 import { pageEvents, type EventPageOptions } from './events.js';
 import { Scheduler, type SchedulerOptions } from './scheduler.js';
 import { parseQuery, searchTasks } from './search.js';
-import { newTaskId, type TaskStore } from './store.js';
+import type { QueueStore } from './queue.js';
+import { newTaskId } from './store.js';
 import { isTerminal, type TaskMeta, type TaskStatus } from './types.js';
 import { MAX_TAGS, resolveLimits, validateName, validateTags } from './validate.js';
 import { taskView, type View } from './view.js';
@@ -52,7 +53,7 @@ export class TaskManager {
 
   constructor(
     private readonly config: Config,
-    private readonly store: TaskStore,
+    private readonly store: QueueStore,
     private readonly audit: Audit,
     log: Logger,
     opts: ManagerOptions = {},
@@ -75,36 +76,39 @@ export class TaskManager {
     const name = input.name === undefined ? undefined : validateName(input.name);
     const tags = validateTags(input.tags);
     const limits = resolveLimits(this.config, input);
-    if ((await this.scheduler.queuedCount()) >= this.config.maxQueue) throw new UserError('the task queue is full; try again later');
 
     const id = newTaskId();
-    const ws = await resolveWorkspace(this.config, id, name, input);
-    const now = new Date().toISOString();
-    const meta: TaskMeta = {
-      id,
-      owner: principal.label,
-      ...(name ? { name } : {}),
-      tags,
-      prompt,
-      workspace: ws.workspace,
-      cwd: ws.cwd,
-      ...(ws.repoUrl ? { repoUrl: ws.repoUrl } : {}),
-      ...limits,
-      allowedTools: ws.workspace === 'research' ? this.config.researchTools : this.config.repoTools,
-      sessionId: randomUUID(),
-      createdAt: now,
-    };
-    const status: TaskStatus = { state: 'queued', queuedAt: now, updatedAt: now, sessionEstablished: false, turns: 0, costUsd: 0, eventCount: 0 };
-    await this.store.create(meta, status, { text: prompt, interrupt: false, from: principal.label, ts: now });
+    const { meta, status } = await this.store.withAdmission(id, async (reserve) => {
+      await reserve();
+      const ws = await resolveWorkspace(this.config, id, name, input);
+      const now = new Date().toISOString();
+      const meta: TaskMeta = {
+        id,
+        owner: principal.label,
+        ...(name ? { name } : {}),
+        tags,
+        prompt,
+        workspace: ws.workspace,
+        cwd: ws.cwd,
+        ...(ws.repoUrl ? { repoUrl: ws.repoUrl } : {}),
+        ...limits,
+        allowedTools: ws.workspace === 'research' ? this.config.researchTools : this.config.repoTools,
+        sessionId: randomUUID(),
+        createdAt: now,
+      };
+      const status: TaskStatus = { state: 'queued', queuedAt: now, updatedAt: now, sessionEstablished: false, turns: 0, costUsd: 0, eventCount: 0 };
+      await this.store.create(meta, status, { text: prompt, interrupt: false, from: principal.label, ts: now });
+      return { meta, status };
+    });
     this.scheduler.enqueue(id);
-    this.audit.log('task_start', { task: id, ...who(principal), workspace: ws.workspace, model: meta.model, effort: meta.effort, max_minutes: meta.maxMinutes, prompt_chars: prompt.length });
+    this.audit.log('task_start', { task: id, ...who(principal), workspace: meta.workspace, model: meta.model, effort: meta.effort, max_minutes: meta.maxMinutes, prompt_chars: prompt.length });
     return taskView(meta, status);
   }
 
   async get(principal: Principal, id: string, resultMaxChars?: number): Promise<View> {
     const { meta, status } = await this.load(principal, id);
     const view = taskView(meta, status, { resultMaxChars });
-    if (status.state === 'queued') view.queue_position = await this.scheduler.queuePosition(id);
+    if (status.state === 'queued') view.queue_position = await this.store.queuePosition(id, status.queuedAt);
     return view;
   }
 
@@ -189,9 +193,8 @@ export class TaskManager {
   async sendMessage(principal: Principal, id: string, text: string, mode: MessageMode = 'auto'): Promise<View> {
     const message = requireText(text, 'message');
     await this.load(principal, id);
-    const queueFull = (await this.scheduler.queuedCount()) >= this.config.maxQueue;
 
-    const action = await this.store.updateStatus(id, async (s) => {
+    const action = await this.store.withAdmission(id, (reserve) => this.store.updateStatus(id, async (s) => {
       if ((await this.store.readInbox(id)).length >= MAX_PENDING_MESSAGES) throw new UserError('too many pending messages for this task');
       const entry = { text: message, from: principal.label, ts: new Date().toISOString() };
       if (!isTerminal(s.state)) {
@@ -201,13 +204,13 @@ export class TaskManager {
         return interrupt ? 'interrupting' : 'queued_for_next_turn';
       }
       if (mode === 'join') throw new UserError('task is not running; use mode "resume" or "auto" to start a new turn in the same session');
-      if (queueFull) throw new UserError('the task queue is full; try again later');
+      await reserve();
       await this.store.pushInbox(id, { ...entry, interrupt: false });
       await rm(this.store.cancelMarker(id), { force: true });
       s.state = 'queued';
       s.queuedAt = entry.ts;
       return 'resumed';
-    });
+    }));
     if (action === 'resumed') this.scheduler.enqueue(id);
     this.audit.log('task_message', { task: id, ...who(principal), mode, action, chars: message.length });
     return { ...(await this.get(principal, id)), action };
