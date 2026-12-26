@@ -21,7 +21,10 @@ export function buildClaudeArgs(meta: TaskMeta, status: Pick<TaskStatus, 'sessio
   if (meta.allowedTools.length > 0) args.push('--allowedTools', meta.allowedTools.join(','));
   args.push('--strict-mcp-config');
   if (meta.maxBudgetUsd !== undefined) {
-    args.push('--max-budget-usd', Math.max(0.01, meta.maxBudgetUsd - status.costUsd).toFixed(2));
+    const remaining = meta.maxBudgetUsd - status.costUsd;
+    // Keep the usual two decimals only when that preserves the remaining cap.
+    const cents = Math.round(remaining * 100);
+    args.push('--max-budget-usd', cents / 100 === remaining ? remaining.toFixed(2) : String(remaining));
   }
   if (meta.workspace === 'research') args.push('--append-system-prompt', RESEARCH_SYSTEM_PROMPT);
   return args;
