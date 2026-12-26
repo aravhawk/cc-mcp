@@ -1,6 +1,15 @@
 # Changelog
 
-## 1.0.0 (unreleased)
+## 1.0.1 (2026-12-26)
+
+- **Node.js 26 or later is now required.** Upgrade Node.js before updating cc-mcp.
+- Fixed races that could exceed task and queue limits. Cancellation and timeouts now cover repository setup and child processes.
+- Recovered interrupted transcript writes and fixed `get_events` tail mode so clients can resume with `next_after`.
+- Protected the active release during updates, cleaned up failed server starts and preserved service definitions when uninstall could not stop the service.
+- Fixed worktree subdirectories, service configuration paths, fractional task budgets and usage-limit reset times across daylight saving changes.
+- Updated `cross-spawn`, `hono` and `minimatch` for security fixes.
+
+## 1.0.0
 
 First release.
 
