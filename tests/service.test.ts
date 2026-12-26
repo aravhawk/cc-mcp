@@ -1,7 +1,8 @@
-import { existsSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { onTestFinished } from 'vitest';
 import { UserError } from '../src/errors.js';
 import { createBackend, type ExecResult } from '../src/service/backend.js';
 import { renderLaunchdPlist, renderSystemdUnit, type UnitSpec } from '../src/service/units.js';
@@ -10,6 +11,7 @@ const spec: UnitSpec = { node: '/opt/node 26/bin/node', entry: '/home/pi/cc-mcp/
 
 function harness(platform: NodeJS.Platform, answers: Record<string, Partial<ExecResult>> = {}) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'cc-mcp-svc-')));
+  onTestFinished(() => rmSync(home, { recursive: true, force: true }));
   const calls: string[] = [];
   const exec = async (cmd: string, args: string[]): Promise<ExecResult> => {
     const key = [cmd, ...args].join(' ');
@@ -18,7 +20,7 @@ function harness(platform: NodeJS.Platform, answers: Record<string, Partial<Exec
   };
   const streamed: string[] = [];
   const stream = async (cmd: string, args: string[]) => (streamed.push([cmd, ...args].join(' ')), 0);
-  return { home, calls, streamed, backend: createBackend({ platform, home, user: 'pi', uid: 1000, exec, stream }) };
+  return { home, answers, calls, streamed, backend: createBackend({ platform, home, user: 'pi', uid: 1000, exec, stream }) };
 }
 
 describe('unit files', () => {
@@ -44,6 +46,42 @@ describe('unit files', () => {
     expect(plist).toContain('<key>RunAtLoad</key><true/>');
     expect(plist).toContain('/a&amp;b');
     expect(plist).toContain('<string>serve</string>');
+  });
+});
+
+describe('service uninstall', () => {
+  it.each([
+    ['linux', 'systemctl --user disable --now cc-mcp'],
+    ['darwin', 'launchctl bootout gui/1000/io.github.aravhawk.cc-mcp'],
+  ] as const)('keeps the definition for retry when %s refuses to stop the service', async (platform, command) => {
+    const { backend, answers } = harness(platform);
+    const { definition } = await backend.install(spec);
+    answers[command] = { code: 1, stderr: 'Access denied' };
+    await expect(backend.uninstall()).rejects.toThrow(/Access denied/);
+    expect(existsSync(definition)).toBe(true);
+
+    // The job may already be unloaded when the operator retries.
+    answers[command] = platform === 'darwin' ? { code: 3, stderr: 'No such process' } : { code: 0 };
+    await backend.uninstall();
+    expect(existsSync(definition)).toBe(false);
+  });
+
+  it('reports a failed systemd reload after removing the unit', async () => {
+    const { backend, answers } = harness('linux');
+    await backend.install(spec);
+    answers['systemctl --user daemon-reload'] = { code: 1, stderr: 'Disconnected' };
+    await expect(backend.uninstall()).rejects.toThrow(/daemon-reload failed: Disconnected/);
+  });
+
+  it('allows a repeat uninstall only when systemd confirms the missing unit is inactive', async () => {
+    const state = { stdout: 'LoadState=not-found\nActiveState=active\n' };
+    const { backend } = harness('linux', {
+      'systemctl --user disable --now cc-mcp': { code: 1, stderr: 'Unit not found' },
+      'systemctl --user show cc-mcp --property=LoadState,ActiveState': state,
+    });
+    await expect(backend.uninstall()).rejects.toThrow(/Unit not found/);
+    state.stdout = 'LoadState=not-found\nActiveState=inactive\n';
+    await backend.uninstall();
   });
 });
 
