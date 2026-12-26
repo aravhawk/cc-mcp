@@ -2,9 +2,16 @@
 
 cc-mcp is meant to be exposed to the internet behind a tunnel, so reports are taken seriously.
 
-## Reporting
+## Reporting a vulnerability
 
-Use GitHub's private vulnerability reporting (Security tab, "Report a vulnerability"). Please don't open a public issue for anything that lets an unauthenticated caller reach a task, a token or the host. Expect a first reply within a few days.
+Report privately, through either of these:
+
+- GitHub Private Vulnerability Reporting: <https://github.com/aravhawk/cc-mcp/security/advisories/new>
+- Email: <security@aravjain.dev>
+
+**Never report a security vulnerability in a public GitHub issue or a public pull request.** That includes anything that lets an unauthenticated caller reach a task, a token or the host.
+
+Say which version you run (`cc-mcp --version`), how to reproduce it and what an attacker gets. Leave real tokens out of the report. Expect a first reply within a few days.
 
 ## Scope
 

@@ -39,7 +39,7 @@ cc-mcp is configured only through environment variables. They can come from the 
 | `CC_MCP_REPO_TOOLS` | `Read,Glob,Grep,Edit,Write` | The same for `path` and `repo_url` tasks. Permission patterns such as `Bash(git status *)` work. |
 | `CC_MCP_PASS_ENV` | none | Extra environment variable names to pass to tasks. |
 
-Claude Code authenticates however it normally does: a prior `claude login` (credentials in `~/.claude`) or `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`.
+Claude Code authenticates however it normally does: a prior `claude auth login` (credentials in `~/.claude`) or `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`.
 
 Tasks always run with `--permission-mode acceptEdits` and `--strict-mcp-config` (no MCP servers). Those are not configurable.
 

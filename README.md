@@ -4,6 +4,8 @@ Run Claude Code as an async task runner for remote MCP clients, from a machine y
 
 Cloud assistants can't reach your Pi, and your Pi has a Claude subscription doing nothing. cc-mcp is a small MCP server that closes the gap: the assistant calls `start_task`, goes away, and comes back for the result while Claude Code works on your hardware.
 
+Published on npm as [`@aravhawk/cc-mcp`](https://www.npmjs.com/package/@aravhawk/cc-mcp). The command it installs is `cc-mcp`.
+
 ```
 MCP client ──HTTPS──▶ Cloudflare Tunnel ──▶ cc-mcp (127.0.0.1) ──▶ detached runner ──▶ claude -p
  Bearer token or OAuth                       auth · limits · audit     one per task      stream-json
@@ -22,12 +24,14 @@ You need Node 26+, [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
 
 ```sh
 npm i -g @aravhawk/cc-mcp               # from the npm registry; provides the cc-mcp command
-# or from source (needs pnpm: corepack enable):
-# git clone https://github.com/aravhawk/cc-mcp && cd cc-mcp
-# pnpm install --frozen-lockfile && pnpm build && pnpm link --global
+# or from source (needs pnpm: npm i -g pnpm@11.29.0):
+# git clone https://github.com/aravhawk/cc-mcp.git && cd cc-mcp
+# pnpm install --frozen-lockfile && pnpm build && pnpm add -g .
 
 cc-mcp setup --public-url https://cc.example.com
 ```
+
+A source install runs from the clone, so keep the directory. If `pnpm add -g .` says its global bin directory is not in `PATH`, run `pnpm setup`, open a new shell and retry.
 
 `cc-mcp setup` checks that Claude Code is signed in, asks which port to listen on (it suggests 8787, or the next free port if that is taken, and Enter accepts it; `--port <n>` skips the question), writes the config, creates your first token (shown once), installs the background service, and prints the Cloudflare Tunnel commands for your hostname. Rerun it any time; it skips what exists. [Walkthrough](docs/deploy-pi.md).
 
@@ -39,6 +43,37 @@ Point cloudflared at `http://127.0.0.1:<port>`, the port setup printed (8787 unl
 | Header | `Authorization: Bearer <token>` |
 
 > **Behind a tunnel, `CC_MCP_TRUST_PROXY=true` is required.** cloudflared connects from loopback, so without it every visitor shares the address 127.0.0.1 and five failed attempts lock out your own client. `setup` sets it when you give a public URL; `cc-mcp doctor` warns when it is missing.
+
+## Agent Setup / Install Prompt
+
+Paste this into Claude Code, Codex or Grok Bot on the machine that will run the server (Linux or macOS):
+
+```text
+Install cc-mcp from source on this machine, run it and verify it.
+
+1. Check that `node -v` is 26 or newer and `claude auth status` succeeds. If Claude Code is
+   not signed in, ask me to run `claude auth login`, or on a headless box to add
+   CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) to ~/.config/cc-mcp/env (mode 600)
+   myself. If pnpm is missing: npm i -g pnpm@11.29.0
+2. git clone https://github.com/aravhawk/cc-mcp.git && cd cc-mcp
+   Read skills/cc-mcp-setup/SKILL.md and follow it for anything not covered here.
+3. pnpm install --frozen-lockfile && pnpm check
+4. pnpm add -g .
+   If the global bin directory is not in PATH, run `pnpm setup` and retry in a new shell.
+   Keep the clone: the installed command runs from it.
+5. Ask me for my Cloudflare hostname, then run the one that applies:
+     cc-mcp setup --public-url https://<hostname> --yes
+     cc-mcp setup --yes          (no hostname: local only)
+   This installs a background service. With a hostname it writes CC_MCP_PUBLIC_URL and
+   CC_MCP_TRUST_PROXY=true to ~/.config/cc-mcp/env. Leave CC_MCP_ALLOWED_ROOTS unset
+   unless I name project directories.
+6. Verify: `cc-mcp doctor` has no failed checks, `cc-mcp service status` shows it running,
+   and `curl -s http://127.0.0.1:<port>/healthz` returns {"status":"ok"}.
+
+Setup prints an access token once. Show it to me and do not save it anywhere. Ask before
+using sudo or creating the Cloudflare Tunnel. Finish with the port, the MCP URL and any
+warnings left.
+```
 
 ## Running it
 
@@ -100,11 +135,11 @@ The full list is in [docs/configuration.md](docs/configuration.md); the same var
 
 ## Status
 
-The suite (`pnpm test`) runs against a fake `claude` binary, and CI covers Node 26. The update flow is also tested against real server processes. What has **not** been exercised live yet: the systemd and launchd integration on real machines (only unit generation and the command sequence are tested), updates against the live npm registry (1.0.0 is the first release), an authenticated Claude Code run through cc-mcp, a real Raspberry Pi behind a live Cloudflare Tunnel, and any particular MCP client (including Hark). If you hit a problem in one of those, please open an issue.
+The suite (`pnpm test`) runs against a fake `claude` binary, and CI covers Node 26. The update flow is also tested against real server processes. What has **not** been exercised live yet: the systemd and launchd integration on real machines (only unit generation and the command sequence are tested), updates against the live npm registry, an authenticated Claude Code run through cc-mcp, a real Raspberry Pi behind a live Cloudflare Tunnel, and any particular MCP client (including Hark). If you hit a problem in one of those, please open an issue.
 
 ## Contributing and security
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md), never in a public issue or pull request.
 
 ## License
 
