@@ -86,13 +86,17 @@ describe('research mode and task lifecycle', () => {
   });
 
   it('searches names, results and transcripts', async () => {
-    const { data: started } = await c.call('start_task', { prompt: 'zebracrossing analysis', name: 'Quokka report' });
+    const { data: started } = await c.call('start_task', { prompt: 'zebracrossing analysis', name: 'Quokka report', tags: ['marsupial'] });
     await c.call('wait_task', { task_id: started.id, timeout_seconds: 20 });
     const byName = await c.call('search_tasks', { query: 'quokka' });
     expect(byName.data.results[0].id).toBe(started.id);
     const byTranscript = await c.call('search_tasks', { query: '"distinctive pouch" zebracrossing' });
     expect(byTranscript.data.results.map((r: { id: string }) => r.id)).toContain(started.id);
     expect(byTranscript.data.results[0].snippets.length).toBeGreaterThan(0);
+    for (const query of ['"report marsupial"', '"marsupial\nzebracrossing"']) {
+      const acrossFields = await c.call('search_tasks', { query });
+      expect(acrossFields.data.results).toHaveLength(0);
+    }
     const none = await c.call('search_tasks', { query: 'nonexistentterm12345' });
     expect(none.data.results).toHaveLength(0);
   });
