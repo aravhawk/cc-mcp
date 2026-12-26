@@ -8,7 +8,7 @@ import { createLogger, type Logger } from './log.js';
 import { registerSecret } from './redact.js';
 import { serverInfoFile, type ServerInfo } from './service/health.js';
 import { TaskManager, type ManagerOptions } from './tasks/manager.js';
-import { TaskStore } from './tasks/store.js';
+import { QueueStore } from './tasks/queue.js';
 import { startAutoUpdate } from './update/auto.js';
 import { ensureDir, writeJsonAtomic } from './util/fs.js';
 import { version } from './version.js';
@@ -27,7 +27,7 @@ export async function startServer(config: Config, opts: { manager?: ManagerOptio
   const log = opts.log ?? createLogger(config.logLevel);
   const audit = new AuditLog(join(config.dataDir, 'audit.log'));
   const authStore = new AuthStore(config.dataDir);
-  const manager = new TaskManager(config, new TaskStore(config.dataDir), audit, log, opts.manager);
+  const manager = new TaskManager(config, new QueueStore(config), audit, log, opts.manager);
   const app = createApp({ config, authStore, manager, audit, log });
   let address: Running['address'];
   try {
