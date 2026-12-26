@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.2 (2026-12-26)
+
+- Resuming a task after a runner disappears, fails to start or is cancelled no longer replays stale messages or fails because the old inbox is full. The transcript records how many messages were dropped.
+- Fixed a scheduler race that could leave a task stuck in `queued` until the server restarted if `send_message` resumed it during a status check.
+
 ## 1.0.1 (2026-12-26)
 
 - **Node.js 26 or later is now required.** Upgrade Node.js before updating cc-mcp.
