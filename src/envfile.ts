@@ -60,7 +60,9 @@ export function setEnvValues(file: string, values: Record<string, string>): void
   if (lines.at(-1) === '') lines.pop();
   for (const [key, value] of Object.entries(values)) {
     const line = `${key}=${formatValue(key, value)}`;
-    const at = lines.findIndex((l) => keyLine([key]).test(l));
+    // parseEnv gives the last assignment precedence, including exported overrides.
+    const pattern = keyLine([key]);
+    const at = lines.findLastIndex((l) => pattern.test(l));
     if (at >= 0) lines[at] = line;
     else lines.push(line);
   }

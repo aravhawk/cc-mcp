@@ -3,11 +3,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readdirSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { loadEnvFile, parseEnv, removeEnvValues, setEnvValues } from '../src/envfile.js';
 
 const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), 'cc-mcp-env-')));
 
 describe('env file', () => {
+  it('updates the effective value when a later export overrides a setting', ({ onTestFinished }) => {
+    const dir = tmp();
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const file = join(dir, 'env');
+    writeFileSync(file, 'CC_MCP_PORT=8787\n# local override\n  export CC_MCP_PORT = 9000\n');
+    setEnvValues(file, { CC_MCP_PORT: '9100' });
+    const env: NodeJS.ProcessEnv = {};
+    loadEnvFile(env, file);
+    expect(env.CC_MCP_PORT).toBe('9100');
+    expect(readFileSync(file, 'utf8')).toContain('# local override');
+  });
+
   it('parses plain, exported and quoted values and ignores comments', () => {
     const parsed = parseEnv('# c\nA=1\nexport B="two words"\nC=\'x\'\nD=value # trailing\nbad line\n');
     expect(parsed).toEqual({ A: '1', B: 'two words', C: 'x', D: 'value' });

@@ -1,5 +1,6 @@
 import { createServer } from 'node:net';
 import { spawn } from 'node:child_process';
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,9 +18,18 @@ import { checkPort, nextFreePort, parsePort } from '../src/util/port.js';
 import { resolveLimits } from '../src/tasks/validate.js';
 import { resolveWorkspace, validateRepoUrl } from '../src/tasks/workspace.js';
 import { UserError } from '../src/errors.js';
-import { withLock } from '../src/util/fs.js';
+import { withLock, writeJsonAtomic } from '../src/util/fs.js';
 import { parseDuration } from '../src/util/duration.js';
 import { processMatches } from '../src/util/process.js';
+
+it('cleans up a staged JSON file if the destination cannot be replaced', async ({ onTestFinished }) => {
+  const dir = await mkdtemp(join(tmpdir(), 'cc-mcp-json-'));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'server.json');
+  await mkdir(file);
+  await expect(writeJsonAtomic(file, { pid: 123 })).rejects.toMatchObject({ code: 'EISDIR' });
+  expect(await readdir(dir)).toEqual(['server.json']);
+});
 
 describe('SlidingWindowLimiter', () => {
   it('allows up to the limit then blocks until the window slides', () => {

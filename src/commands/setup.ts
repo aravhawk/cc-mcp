@@ -9,6 +9,7 @@ import { parseConfig, type Config } from '../config.js';
 import { envFilePath, parseEnv, removeEnvValues, setEnvValues } from '../envfile.js';
 import { UserError } from '../errors.js';
 import type { ServiceBackend } from '../service/backend.js';
+import { loopbackUrl } from '../service/health.js';
 import { systemBackend, systemExec } from '../service/system.js';
 import { parseDuration } from '../util/duration.js';
 import { checkPort, nextFreePort, parsePort, type PortCheck } from '../util/port.js';
@@ -58,10 +59,11 @@ const readEnvValues = (file: string): Record<string, string> => parseEnv(existsS
  * problems one at a time: take the flag that replaces it or ask for a new value (blank removes the line), check it,
  * and only then write it.
  */
-async function repairConfig(env: NodeJS.ProcessEnv, file: string, deps: Pick<SetupDeps, 'out' | 'prompt'>, yes: boolean, fromFlags: Record<string, string> = {}): Promise<Config> {
+async function repairConfig(env: NodeJS.ProcessEnv, file: string, deps: Pick<SetupDeps, 'out' | 'prompt'>, yes: boolean, flags: Pick<SetupOptions, 'publicUrl' | 'port'> = {}): Promise<Config> {
   for (;;) {
     const { config, problems } = parseConfig(env);
-    const problem = problems[0];
+    // A replacement port must pass the availability check in step 2 before we save it.
+    const problem = problems.find((p) => !(p.key === 'CC_MCP_PORT' && flags.port && readEnvValues(file)[p.key] === env[p.key]));
     if (!problem) return config;
 
     deps.out(`  ✖ ${problem.message}`);
@@ -69,7 +71,7 @@ async function repairConfig(env: NodeJS.ProcessEnv, file: string, deps: Pick<Set
     if (stored === undefined || env[problem.key] !== stored) {
       throw new UserError(`${problem.key} is set in the environment, not in ${file}. Correct or unset it there, then rerun setup.`);
     }
-    const flag = fromFlags[problem.key];
+    const flag = problem.key === 'CC_MCP_PUBLIC_URL' ? flags.publicUrl : undefined;
     if (flag === undefined && yes) throw new UserError(`Fix the ${problem.key} line in ${file}, or rerun setup without --yes to be asked.`);
 
     const answer = flag ?? (await deps.prompt.ask(`New value for ${problem.key} (blank removes the line)`, ''));
@@ -144,9 +146,9 @@ export async function runSetup(opts: SetupOptions, deps: SetupDeps): Promise<boo
     }
   }
 
-  const problemsAtStart = parseConfig(env).problems.length > 0;
-  if (problemsAtStart) out('Your configuration has a problem, which setup can fix:');
-  let config = await repairConfig(env, file, deps, opts.yes, flagUrl?.ok ? { CC_MCP_PUBLIC_URL: flagUrl.url } : {});
+  const { problems } = parseConfig(env);
+  if (problems.length) out('Your configuration has a problem, which setup can fix:');
+  let config = await repairConfig(env, file, deps, opts.yes, { publicUrl: flagUrl?.url, port: opts.port });
 
   out(step(1, 'Claude Code'));
   for (let attempt = 0; ; attempt += 1) {
@@ -176,24 +178,25 @@ export async function runSetup(opts: SetupOptions, deps: SetupDeps): Promise<boo
   }
 
   // The port our own running service holds is not "in use": setup is allowed to keep it.
-  const ownPort = (await deps.backend.status().catch(() => undefined))?.active ? config.port : undefined;
+  const validPort = !problems.some((p) => p.key === 'CC_MCP_PORT');
+  const ownPort = validPort && (await deps.backend.status().catch(() => undefined))?.active ? config.port : undefined;
   const available = async (port: number): Promise<PortCheck> => (port === ownPort ? { ok: true } : (deps.checkPort ?? checkPort)(port, config.host));
-  const preferred = config.port || 8787;
-  const suggested = (await available(preferred)).ok ? preferred : await nextFreePort(preferred + 1, config.host, available);
-  let port = suggested;
-  if (flagPort?.ok) {
+  let port: number;
+  if (flagPort) {
     const free = await available(flagPort.port);
     if (!free.ok) throw new UserError(`--port: ${free.reason}`);
     port = flagPort.port;
-  } else if (!opts.yes) {
-    if (suggested !== preferred) out(`  port ${preferred} is taken on this machine; suggesting ${suggested}`);
-    port = await askValid(deps, 'Port for the server (loopback, behind your tunnel)', String(suggested), async (answer) => {
+  } else {
+    const preferred = config.port || 8787;
+    const suggested = (await available(preferred)).ok ? preferred : await nextFreePort(preferred + 1, config.host, available);
+    if (suggested !== preferred) out(`  port ${preferred} is taken on this machine; ${opts.yes ? 'using' : 'suggesting'} ${suggested}`);
+    port = opts.yes ? suggested : await askValid(deps, 'Port for the server (loopback, behind your tunnel)', String(suggested), async (answer) => {
       const parsed = parsePort(answer || String(suggested));
       if (!parsed.ok) return parsed;
       const free = await available(parsed.port);
       return free.ok ? { ok: true, value: parsed.port } : free;
     });
-  } else if (suggested !== preferred) out(`  port ${preferred} is taken on this machine; using ${suggested}`);
+  }
   // The built-in default needs no line of its own, but a port that differs from it, or that a line already names, must be saved.
   if (port !== 8787 || readEnvValues(file).CC_MCP_PORT !== undefined) values.CC_MCP_PORT = String(port);
   out(`  port ${port}`);
@@ -203,10 +206,12 @@ export async function runSetup(opts: SetupOptions, deps: SetupDeps): Promise<boo
   const unchanged = Object.entries(values).every(([key, value]) => saved[key] === value);
   if (Object.keys(values).length > 0 && !unchanged) {
     setEnvValues(file, values);
-    Object.assign(env, values);
-    config = await repairConfig(env, file, deps, opts.yes);
     out(`  wrote ${Object.keys(values).join(', ')} to ${file}`);
   } else out(publicUrl ? `  ${publicUrl} (already configured)` : '  local only: nothing to configure');
+  // The selected port can match the file (or the built-in default) but differ from this shell.
+  Object.assign(env, values);
+  if (values.CC_MCP_PORT === undefined) delete env.CC_MCP_PORT;
+  config = await repairConfig(env, file, deps, opts.yes);
 
   out(step(3, 'Access token'));
   const store = new AuthStore(config.dataDir);
@@ -243,14 +248,14 @@ export async function runSetup(opts: SetupOptions, deps: SetupDeps): Promise<boo
     const hostname = new URL(publicUrl).hostname;
     const installed = (await systemExec('cloudflared', ['--version'])).code === 0;
     out(installed ? '  ✔ cloudflared is installed' : '  ✖ cloudflared is not installed: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/');
-    out(`  Create the tunnel and point it at the loopback port:\n\n    cloudflared tunnel login\n    cloudflared tunnel create cc-mcp\n    cloudflared tunnel route dns cc-mcp ${hostname}\n    # ingress: ${hostname} -> http://${config.host}:${config.port}  (see deploy/cloudflared-config.yml)\n    sudo cloudflared --config ~/.cloudflared/config.yml service install\n`);
+    out(`  Create the tunnel and point it at the loopback port:\n\n    cloudflared tunnel login\n    cloudflared tunnel create cc-mcp\n    cloudflared tunnel route dns cc-mcp ${hostname}\n    # ingress: ${hostname} -> ${loopbackUrl(config)}  (see deploy/cloudflared-config.yml)\n    sudo cloudflared --config ~/.cloudflared/config.yml service install\n`);
     out('  CC_MCP_TRUST_PROXY=true is already set: required behind a tunnel, or one visitor can lock out your own client.');
   }
 
   out('\nChecking everything');
   const checks = await runDoctor(config, { env, backend: deps.backend });
   out(formatChecks(checks));
-  const base = publicUrl ?? `http://${config.host}:${config.port}`;
+  const base = publicUrl ?? loopbackUrl(config);
   out(`\nConnect your MCP client to ${base}/mcp with the header  Authorization: Bearer <token>`);
   return !checks.some((c) => c.status === 'fail');
 }

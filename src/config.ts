@@ -137,7 +137,7 @@ export function parseConfig(env: Env = process.env): { config: Config; problems:
 
   const pinVersion = field<string | undefined>('PIN_VERSION', undefined, () => {
     const value = raw('PIN_VERSION')?.replace(/^v/, '');
-    if (value && !/^\d+\.\d+\.\d+$/.test(value)) fail('PIN_VERSION', `CC_MCP_PIN_VERSION must look like 1.2.3 (got "${raw('PIN_VERSION')}")`);
+    if (value !== undefined && !/^\d+\.\d+\.\d+$/.test(value)) fail('PIN_VERSION', `CC_MCP_PIN_VERSION must look like 1.2.3 (got "${raw('PIN_VERSION')}")`);
     return value;
   });
 

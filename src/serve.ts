@@ -28,11 +28,18 @@ export async function startServer(config: Config, opts: { manager?: ManagerOptio
   const audit = new AuditLog(join(config.dataDir, 'audit.log'));
   const authStore = new AuthStore(config.dataDir);
   const manager = new TaskManager(config, new TaskStore(config.dataDir), audit, log, opts.manager);
-  await manager.start();
   const app = createApp({ config, authStore, manager, audit, log });
-  const address = await app.listen();
-  const info: ServerInfo = { pid: process.pid, version, startedAt: new Date().toISOString() };
-  await writeJsonAtomic(serverInfoFile(config), info);
+  let address: Running['address'];
+  try {
+    await manager.start();
+    address = await app.listen();
+    const info: ServerInfo = { pid: process.pid, version, startedAt: new Date().toISOString() };
+    await writeJsonAtomic(serverInfoFile(config), info);
+  } catch (err) {
+    manager.stop();
+    if (app.server.listening) await app.close(0);
+    throw err;
+  }
   const updates = startAutoUpdate(config, log);
   log.info('cc-mcp listening', { version, host: address.host, port: address.port, public_url: config.publicUrl ?? null, oauth: config.oauth });
 

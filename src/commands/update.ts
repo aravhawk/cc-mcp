@@ -9,7 +9,8 @@ import { systemBackend, systemExec } from '../service/system.js';
 import { applyUpdate } from '../update/apply.js';
 import { appPaths, detectInstall, packageRoot, readState, updateState, type AppPaths, type InstallSource } from '../update/install.js';
 import { gitSource, npmSource, type ReleaseSource } from '../update/sources.js';
-import { version as running } from '../version.js';
+import { readJson } from '../util/fs.js';
+import { version as cliVersion } from '../version.js';
 import { compareVersions, isStable } from '../util/version.js';
 
 function repositoryUrl(): string {
@@ -55,6 +56,8 @@ export async function updateCommand(args: string[]): Promise<void> {
   const state = await readState(paths);
   const install = state.install ?? (await detectInstall(packageRoot(), systemExec));
   const source = sourceFor(install);
+  // The CLI on PATH can be several releases behind the service it updates.
+  const running = (await readJson<{ version: string }>(join(paths.current, 'package.json')))?.version ?? cliVersion;
   const plan = await planUpdate(config, paths, source, { to, auto: values.auto ?? false, running });
 
   if (values.check) {

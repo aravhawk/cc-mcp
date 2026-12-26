@@ -1,6 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runSetup, type Prompter } from '../src/commands/setup.js';
@@ -251,6 +252,49 @@ describe('cc-mcp setup port', () => {
     if (!extra.CC_MCP_PORT) delete m.env.CC_MCP_PORT;
     return m;
   };
+
+  it('checks only the explicit port even if the saved port is the last port and busy', async ({ onTestFinished }) => {
+    const m = machine({ CC_MCP_PORT: '65535' });
+    onTestFinished(() => rmSync(m.home, { recursive: true, force: true }));
+    m.backend.status = async () => ({ manager: 'systemd', definition: 'unit', installed: false, active: false, enabled: false });
+    const probes: number[] = [];
+    const checkPort = async (port: number) => {
+      probes.push(port);
+      return taken(65535)(port);
+    };
+    await runSetup({ installService: false, yes: true, port: '9200' }, { ...m.deps, checkPort });
+    expect(probes).toEqual([9200]);
+    expect(envText(m)).toBe('CC_MCP_PORT=9200\n');
+  });
+
+  it('repairs an invalid stored port with --port only after checking availability', async ({ onTestFinished }) => {
+    const m = machine({ CC_MCP_PORT: 'broken' });
+    onTestFinished(() => rmSync(m.home, { recursive: true, force: true }));
+    writeFileSync(m.env.CC_MCP_ENV_FILE!, 'CC_MCP_PORT=broken\n');
+    const opts = { installService: false, yes: true, port: '9200' };
+    await expect(runSetup(opts, { ...m.deps, checkPort: taken(9200) })).rejects.toThrow(/--port: port 9200 is already in use/);
+    expect(envText(m)).toBe('CC_MCP_PORT=broken\n');
+    await runSetup(opts, { ...m.deps, checkPort: taken() });
+    expect(envText(m)).toBe('CC_MCP_PORT=9200\n');
+  });
+
+  it('uses the selected default port even when it needs no file entry', async ({ onTestFinished }) => {
+    const m = machine({ CC_MCP_PORT: '9000' });
+    onTestFinished(() => rmSync(m.home, { recursive: true, force: true }));
+    await runSetup({ installService: false, yes: true, port: '8787' }, { ...m.deps, checkPort: taken() });
+    expect(envText(m)).toBe('');
+    expect(m.lines.join('\n')).toContain('http://127.0.0.1:8787/mcp');
+  });
+
+  it('prints usable IPv6 URLs for local clients and tunnel ingress', async ({ onTestFinished }) => {
+    const m = machine({ CC_MCP_HOST: '::1', CC_MCP_PORT: '9200' });
+    onTestFinished(() => rmSync(m.home, { recursive: true, force: true }));
+    const opts = { installService: false, yes: true };
+    await runSetup(opts, m.deps);
+    expect(m.lines.join('\n')).toContain('http://[::1]:9200/mcp');
+    await runSetup({ ...opts, publicUrl: 'cc.example.com' }, m.deps);
+    expect(m.lines.join('\n')).toContain('# ingress: cc.example.com -> http://[::1]:9200');
+  });
 
   it('suggests the default when it is free, so Enter accepts it, and keeps it out of the file', async () => {
     const m = noPortEnv();
