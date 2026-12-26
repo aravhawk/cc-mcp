@@ -21,7 +21,7 @@ export interface SchedulerOptions {
  * heart-beating. Runners are detached, so after a server restart it simply picks the live ones back up.
  */
 export class Scheduler {
-  private readonly active = new Set<string>();
+  private readonly active = new Map<string, symbol>();
   private readonly runnerEntry: string;
   private readonly staleMs: number;
   private timer?: NodeJS.Timeout;
@@ -39,7 +39,7 @@ export class Scheduler {
 
   async start(intervalMs = 1000): Promise<void> {
     for await (const { meta, status } of this.store.entries(Infinity)) {
-      if (!isTerminal(status.state)) this.active.add(meta.id);
+      if (!isTerminal(status.state)) this.active.set(meta.id, Symbol());
     }
     this.timer = setInterval(() => void this.tick(), intervalMs);
     this.timer.unref();
@@ -52,13 +52,13 @@ export class Scheduler {
 
   /** Registers a queued task (new, or resumed by a message) and starts it as soon as there is a free slot. */
   enqueue(id: string): void {
-    this.active.add(id);
+    this.active.set(id, Symbol());
     void this.tick();
   }
 
   async queuedCount(): Promise<number> {
     let count = 0;
-    for (const id of this.active) if ((await this.store.getStatus(id))?.state === 'queued') count += 1;
+    for (const id of this.active.keys()) if ((await this.store.getStatus(id))?.state === 'queued') count += 1;
     return count;
   }
 
@@ -66,7 +66,7 @@ export class Scheduler {
   async queuePosition(id: string): Promise<number> {
     const mine = (await this.store.getStatus(id))?.queuedAt ?? '';
     let ahead = 0;
-    for (const other of this.active) {
+    for (const other of this.active.keys()) {
       const status = other === id ? undefined : await this.store.getStatus(other);
       if (status?.state === 'queued' && status.queuedAt < mine) ahead += 1;
     }
@@ -104,8 +104,10 @@ export class Scheduler {
     try {
       let running = 0;
       const queued: Array<{ id: string; queuedAt: string }> = [];
-      for (const id of [...this.active]) {
+      for (const [id, admission] of [...this.active]) {
         const status = await this.store.getStatus(id);
+        // A resume can re-enqueue this id while we read the previous run's terminal status.
+        if (this.active.get(id) !== admission) continue;
         if (!status || isTerminal(status.state)) this.active.delete(id);
         else if (status.state === 'queued') queued.push({ id, queuedAt: status.queuedAt });
         else if (!this.isStale(status) || !(await this.reap(id))) running += 1;

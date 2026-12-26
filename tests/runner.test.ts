@@ -231,6 +231,22 @@ describe('runner edge cases', () => {
     expect(await store.readInbox(id)).toEqual([]);
   });
 
+  it('keeps a resume queued when a scheduler read returns the previous run’s terminal status', async () => {
+    const { store, id, dataDir } = await queued('resume', '21');
+    const scheduler = new Scheduler(loadConfig({ CC_MCP_HOME: dataDir }), store, createLogger('silent'));
+    await store.updateStatus(id, (s) => { s.state = 'completed'; });
+    const read = store.getStatus.bind(store);
+    const pending = vi.spyOn(store, 'getStatus').mockImplementationOnce(async () => {
+      const finished = await read(id);
+      await store.updateStatus(id, (s) => { s.state = 'queued'; });
+      scheduler.enqueue(id);
+      return finished;
+    });
+    scheduler.enqueue(id);
+    await pending.mock.results[0]!.value;
+    expect(await scheduler.queuedCount()).toBe(1);
+  });
+
   it('rechecks a stale heartbeat under lock and keeps the refreshed runner in its slot', async () => {
     const { store, id, dataDir } = await queued('live', '15');
     await store.updateStatus(id, (s) => {
