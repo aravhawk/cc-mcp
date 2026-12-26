@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { ConfigError, parseConfig, type Config } from '../config.js';
+import { envFilePath } from '../envfile.js';
 import { UserError } from '../errors.js';
 import type { ServiceBackend, ServiceStatus } from '../service/backend.js';
 import { isHealthy, serverInfoFile, waitHealthy, type ServerInfo } from '../service/health.js';
@@ -27,8 +28,10 @@ export async function installService(config: Config, backend: ServiceBackend = s
   await pointCurrent(paths, root);
   await updateState(paths, (state) => void (state.install = install));
 
+  // The service manager can start the process in a different working directory.
   const extraEnv: Record<string, string> = {};
-  for (const key of ['CC_MCP_HOME', 'CC_MCP_ENV_FILE']) if (process.env[key]) extraEnv[key] = process.env[key]!;
+  if (process.env.CC_MCP_HOME?.trim()) extraEnv.CC_MCP_HOME = config.home;
+  if (process.env.CC_MCP_ENV_FILE?.trim()) extraEnv.CC_MCP_ENV_FILE = resolve(envFilePath());
   const { definition, notes } = await backend.install({ node: process.execPath, entry: join(paths.current, 'dist', 'cli.js'), path: process.env.PATH ?? '', extraEnv });
   return { definition, notes, healthy: await waitHealthy(config, { timeoutMs: healthTimeoutMs }) };
 }
