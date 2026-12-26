@@ -85,9 +85,15 @@ function systemdBackend({ home, user, exec, stream }: BackendDeps): ServiceBacke
     },
 
     async uninstall() {
-      await ctl('disable', '--now', SERVICE_NAME);
+      const disabled = await ctl('disable', '--now', SERVICE_NAME);
+      if (disabled.code !== 0 && !(await exists(unitPath))) {
+        // A repeat uninstall can fail on a missing unit, but deleting a unit file alone doesn't stop a service.
+        const shown = await ctl('show', SERVICE_NAME, '--property=LoadState,ActiveState');
+        if (shown.code === 0 && /^LoadState=not-found$/m.test(shown.stdout) && /^ActiveState=inactive$/m.test(shown.stdout)) return;
+      }
+      must(disabled, 'systemctl disable --now');
       await rm(unitPath, { force: true });
-      await ctl('daemon-reload');
+      must(await ctl('daemon-reload'), 'systemctl daemon-reload');
     },
 
     async status() {
@@ -138,7 +144,9 @@ function launchdBackend({ home, uid, exec, stream, retryMs = 500 }: BackendDeps)
     },
 
     async uninstall() {
-      await exec('launchctl', ['bootout', target]);
+      const stopped = await exec('launchctl', ['bootout', target]);
+      // An already unloaded job can report "No such process" (3) or "Could not find service" (113).
+      if (stopped.code !== 3 && stopped.code !== 113) must(stopped, 'launchctl bootout');
       await rm(plist, { force: true });
     },
 
