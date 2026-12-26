@@ -8,7 +8,7 @@
 | `node` | fail: Node older than 26 | Install Node 26+. |
 | `claude binary` | fail: `claude --version` failed | Install Claude Code (`npm install -g @anthropic-ai/claude-code`) or set `CC_MCP_CLAUDE_BIN` to its absolute path. |
 | `claude binary` | warn: older than 2.1.0 | Update Claude Code. |
-| `claude auth` | fail: not authenticated | `claude login` as this user, or `claude setup-token` and put `CLAUDE_CODE_OAUTH_TOKEN=...` in the env file. |
+| `claude auth` | fail: not authenticated | `claude auth login` as this user, or `claude setup-token` and put `CLAUDE_CODE_OAUTH_TOKEN=...` in the env file. |
 | `claude auth` | warn: `CLAUDE_CODE_OAUTH_TOKEN` set in this shell but not in the env file | Add it to the env file (or rerun `cc-mcp setup`), then `cc-mcp service restart`. |
 | `ANTHROPIC_API_KEY` | warn: passed to tasks | Usage bills the API key. Remove it from `CC_MCP_PASS_ENV` unless intended. |
 | `data dir`, `research dir` | fail: not writable | Fix ownership/permissions of `CC_MCP_HOME` (default `~/cc-mcp`). |
@@ -23,7 +23,7 @@
 | `service` | fail: installed but not running, or `/healthz` not answering | `cc-mcp service logs -n 200`; usually a config error or the port is taken. Fix, then `cc-mcp service restart`. |
 | `service` | warn: running without linger | `sudo loginctl enable-linger $USER`. |
 | `auto-update` | warn: install cannot update itself | Install via `npm i -g @aravhawk/cc-mcp` or from a git checkout with an `origin`. |
-| `auto-update` | warn: source install without pnpm | `corepack enable` so pnpm is on the service's `PATH`, then `cc-mcp service install`. |
+| `auto-update` | warn: source install without pnpm | `npm i -g pnpm@11.29.0` so pnpm is on the service's `PATH`, then `cc-mcp service install`. |
 | `auto-update` | warn: a version failed its health check and was rolled back | Read `cc-mcp service logs`; the next release or `cc-mcp update --to <version>` clears it. |
 | `cloudflared` | warn: not found | Fine if the tunnel runs on another host; otherwise install cloudflared. |
 | `live prompt` (`--live`) | fail: Claude Code did not reply `OK` | The detail shows Claude Code's error: auth, usage limit, or network. |

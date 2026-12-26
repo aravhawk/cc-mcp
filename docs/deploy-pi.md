@@ -10,7 +10,7 @@ curl -fsSL https://deb.nodesource.com/setup_26.x | sudo -E bash - && sudo apt-ge
 mkdir -p ~/.npm-global && npm config set prefix ~/.npm-global
 echo 'export PATH=~/.npm-global/bin:$PATH' >> ~/.profile && . ~/.profile
 npm install -g @anthropic-ai/claude-code
-claude login        # or, on a headless box: claude setup-token elsewhere, then put
+claude auth login   # or, on a headless box: claude setup-token elsewhere, then put
                     # CLAUDE_CODE_OAUTH_TOKEN=... in ~/.config/cc-mcp/env
 ```
 
@@ -18,9 +18,10 @@ claude login        # or, on a headless box: claude setup-token elsewhere, then 
 
 ```sh
 npm i -g @aravhawk/cc-mcp
-# or from source: corepack enable, then
-#   git clone https://github.com/aravhawk/cc-mcp && cd cc-mcp
-#   pnpm install --frozen-lockfile && pnpm build && pnpm link --global
+# or from source: npm i -g pnpm@11.29.0, then
+#   git clone https://github.com/aravhawk/cc-mcp.git && cd cc-mcp
+#   pnpm install --frozen-lockfile && pnpm build && pnpm add -g .
+#   (run "pnpm setup" first if pnpm says its global bin directory is not in PATH)
 cc-mcp setup --public-url https://cc.example.com
 ```
 
