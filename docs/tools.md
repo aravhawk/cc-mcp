@@ -14,7 +14,7 @@ Task states: `queued`, `running`, `completed`, `failed`, `cancelled`, `timed_out
 | `effort` | `low` to `max`, bounded by `CC_MCP_MAX_EFFORT` (default `high`). The tool schema only advertises allowed values. |
 | `max_minutes` | Wall-clock limit for one run. Default `CC_MCP_DEFAULT_MINUTES` (30), ceiling `CC_MCP_MAX_MINUTES` (default 240). A run is the initial start or one resume; interrupted turns share a run. |
 | `max_budget_usd` | Optional spend cap for the whole task, passed to Claude Code as `--max-budget-usd` (remaining budget on each turn). |
-| `path`, `isolation` | Work in an existing directory under an allowed root. `isolation: "worktree"` uses a throwaway git worktree. |
+| `path`, `isolation` | Work in an existing directory under an allowed root. `isolation: "worktree"` starts in the same relative directory in a throwaway Git worktree. The directory must exist in `HEAD`. |
 | `repo_url` | Clone and work in a repository. Disabled unless the operator sets `CC_MCP_REPO_URL_HOSTS`. |
 
 Returns the task view immediately (`state: "queued"` or `"running"`).

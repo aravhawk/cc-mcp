@@ -85,12 +85,29 @@ export async function resolveWorkspace(
     if (req.isolation !== 'worktree') return { workspace: 'path', cwd: real };
     const dest = join(config.dataDir, 'worktrees', taskId);
     await ensureDir(join(config.dataDir, 'worktrees'));
+    const git = (...args: string[]) => execFileAsync('git', ['-C', real, ...args], { timeout: 60_000 });
+    let prefix = '';
     try {
-      await execFileAsync('git', ['-C', real, 'worktree', 'add', '--detach', dest, 'HEAD'], { timeout: 60_000 });
+      // Skip the extra Git process at the root of a standard checkout.
+      const head = await stat(join(real, '.git', 'HEAD')).catch(() => undefined);
+      if (!head?.isFile()) {
+        prefix = (await git('rev-parse', '--show-prefix')).stdout.replace(/\/?\n$/, '');
+      }
+      await git('worktree', 'add', '--detach', dest, 'HEAD');
     } catch {
       throw new UserError('could not create a git worktree (is path a git repository with at least one commit?)');
     }
-    return { workspace: 'worktree', cwd: dest };
+    if (!prefix) return { workspace: 'worktree', cwd: dest };
+
+    // The source directory may be untracked or have a different type in HEAD.
+    const cwd = join(dest, prefix);
+    const expected = join(await realpath(dest), prefix);
+    const actual = await realpath(cwd).catch(() => undefined);
+    if (actual !== expected || !(await stat(cwd).catch(() => undefined))?.isDirectory()) {
+      await git('worktree', 'remove', dest);
+      throw new UserError('path must be a directory in HEAD to use worktree isolation');
+    }
+    return { workspace: 'worktree', cwd };
   }
 
   const slug = name ? slugify(name, 30) : '';
