@@ -23,7 +23,7 @@
 | `service` | fail: installed but not running, or `/healthz` not answering | `cc-mcp service logs -n 200`; usually a config error or the port is taken. Fix, then `cc-mcp service restart`. |
 | `service` | warn: running without linger | `sudo loginctl enable-linger $USER`. |
 | `auto-update` | warn: install cannot update itself | Install via `npm i -g @aravhawk/cc-mcp` or from a git checkout with an `origin`. |
-| `auto-update` | warn: source install without pnpm | `npm i -g pnpm@11.29.0` so pnpm is on the service's `PATH`, then `cc-mcp service install`. |
+| `auto-update` | warn: source install without pnpm | `npm i -g pnpm@11.29.2` so pnpm is on the service's `PATH`, then `cc-mcp service install`. |
 | `auto-update` | warn: a version failed its health check and was rolled back | Read `cc-mcp service logs`; the next release or `cc-mcp update --to <version>` clears it. |
 | `cloudflared` | warn: not found | Fine if the tunnel runs on another host; otherwise install cloudflared. |
 | `live prompt` (`--live`) | fail: Claude Code did not reply `OK` | The detail shows Claude Code's error: auth, usage limit, or network. |

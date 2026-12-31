@@ -24,7 +24,7 @@ You need Node 26+, [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
 
 ```sh
 npm i -g @aravhawk/cc-mcp               # from the npm registry; provides the cc-mcp command
-# or from source (needs pnpm: npm i -g pnpm@11.29.0):
+# or from source (needs pnpm: npm i -g pnpm@11.29.2):
 # git clone https://github.com/aravhawk/cc-mcp.git && cd cc-mcp
 # pnpm install --frozen-lockfile && pnpm build && pnpm add -g .
 
@@ -54,7 +54,7 @@ Install cc-mcp from source on this machine, run it and verify it.
 1. Check that `node -v` is 26 or newer and `claude auth status` succeeds. If Claude Code is
    not signed in, ask me to run `claude auth login`, or on a headless box to add
    CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) to ~/.config/cc-mcp/env (mode 600)
-   myself. If pnpm is missing: npm i -g pnpm@11.29.0
+   myself. If pnpm is missing: npm i -g pnpm@11.29.2
 2. git clone https://github.com/aravhawk/cc-mcp.git && cd cc-mcp
    Read skills/cc-mcp-setup/SKILL.md and follow it for anything not covered here.
 3. pnpm install --frozen-lockfile && pnpm check

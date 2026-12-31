@@ -18,7 +18,7 @@ claude auth login   # or, on a headless box: claude setup-token elsewhere, then 
 
 ```sh
 npm i -g @aravhawk/cc-mcp
-# or from source: npm i -g pnpm@11.29.0, then
+# or from source: npm i -g pnpm@11.29.2, then
 #   git clone https://github.com/aravhawk/cc-mcp.git && cd cc-mcp
 #   pnpm install --frozen-lockfile && pnpm build && pnpm add -g .
 #   (run "pnpm setup" first if pnpm says its global bin directory is not in PATH)

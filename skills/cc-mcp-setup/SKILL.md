@@ -15,7 +15,7 @@ Requirements: Node 26+, Claude Code installed and signed in for this user (`clau
 
 ```sh
 npm i -g @aravhawk/cc-mcp
-# or from source (needs pnpm: npm i -g pnpm@11.29.0):
+# or from source (needs pnpm: npm i -g pnpm@11.29.2):
 git clone https://github.com/aravhawk/cc-mcp.git && cd cc-mcp
 pnpm install --frozen-lockfile && pnpm build && pnpm add -g .   # keep the clone; run "pnpm setup" first if the global bin dir is not in PATH
 ```
