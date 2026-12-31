@@ -9,7 +9,7 @@ Do not report vulnerabilities in an issue or pull request. Follow [SECURITY.md](
 You need Node 26+ (CI runs Node 26) and [pnpm](https://pnpm.io), pinned by `packageManager` in `package.json`. Node 25 and later no longer ship corepack, so install pnpm with npm:
 
 ```sh
-npm i -g pnpm@11.29.0
+npm i -g pnpm@11.29.2
 git clone https://github.com/aravhawk/cc-mcp.git && cd cc-mcp
 pnpm install --frozen-lockfile
 ```
