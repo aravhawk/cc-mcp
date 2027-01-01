@@ -1,6 +1,8 @@
 overrides:
   cross-spawn: 7.1.2
-  minimatch: 11.0.27
+  minimatch: 11.0.33
 
 minimumReleaseAgeExclude:
   - hono@4.13.27
+  - '@isaacs/nonrecursive-glob-match@1.1.15'
+  - minimatch@11.0.33
